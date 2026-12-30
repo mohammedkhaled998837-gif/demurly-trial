@@ -10,11 +10,11 @@ from demurly.domain.period_admin import compute_period
 from demurly.specs.enums import ChargeKind
 from demurly.store.db import Database
 
-_SHIPPED: set[int] = set()
+_SHIPPED: set[str] = set()
 
 
 def _cheque(db: Database, world: World, *, reference: str) -> int:
-    if id(db) not in _SHIPPED:
+    if str(db.path) not in _SHIPPED:
         ship(db, world)
         compute_period(
             db,
@@ -24,7 +24,7 @@ def _cheque(db: Database, world: World, *, reference: str) -> int:
             kind=ChargeKind.DEMURRAGE,
         )
         create_invoice(db, actor="desk", customer_code=world.customer, issued_on="2026-01-24")
-        _SHIPPED.add(id(db))
+        _SHIPPED.add(str(db.path))
     cheque = register_cheque(
         db,
         actor="cashier",

@@ -8,13 +8,13 @@ from demurly.domain.write_off_reasons import write_off_reasons
 from demurly.store.db import Database
 from money_helpers import bill
 
-_SHIPPED: set[int] = set()
+_SHIPPED: set[str] = set()
 
 
 def _write_off(db: Database, world: World, *, amount: str, reason: str, actor: str) -> dict:
-    if id(db) not in _SHIPPED:
+    if str(db.path) not in _SHIPPED:
         ship(db, world)
-        _SHIPPED.add(id(db))
+        _SHIPPED.add(str(db.path))
     invoice = bill(db, world)
     return write_off_invoice(
         db,

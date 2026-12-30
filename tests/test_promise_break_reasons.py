@@ -12,11 +12,11 @@ from demurly.specs.enums import ChargeKind
 from demurly.store.db import Database
 from demurly.store.query import fetch_all
 
-_SHIPPED: set[int] = set()
+_SHIPPED: set[str] = set()
 
 
 def _broken(db: Database, world: World, *, reason: str = "waiting on the shipper") -> int:
-    if id(db) not in _SHIPPED:
+    if str(db.path) not in _SHIPPED:
         ship(db, world)
         compute_period(
             db,
@@ -26,7 +26,7 @@ def _broken(db: Database, world: World, *, reason: str = "waiting on the shipper
             kind=ChargeKind.DEMURRAGE,
         )
         create_invoice(db, actor="desk", customer_code=world.customer, issued_on="2026-01-24")
-        _SHIPPED.add(id(db))
+        _SHIPPED.add(str(db.path))
     invoice = fetch_all(db.connection, "SELECT number FROM invoices ORDER BY id", {})[0]
     promise = promise_payment(
         db,

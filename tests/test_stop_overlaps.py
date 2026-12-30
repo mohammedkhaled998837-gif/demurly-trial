@@ -8,13 +8,13 @@ from demurly.domain.stops import record_stop
 from demurly.specs.enums import ChargeKind
 from demurly.store.db import Database
 
-_SHIPPED: set[int] = set()
+_SHIPPED: set[str] = set()
 
 
 def _stop(db: Database, world: World, *, start_on: str, end_on: str, reason: str) -> None:
-    if id(db) not in _SHIPPED:
+    if str(db.path) not in _SHIPPED:
         ship(db, world)
-        _SHIPPED.add(id(db))
+        _SHIPPED.add(str(db.path))
     record_stop(
         db,
         actor="gatehouse",

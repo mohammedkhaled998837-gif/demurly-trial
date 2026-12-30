@@ -9,15 +9,15 @@ from demurly.domain.period_admin import compute_period
 from demurly.specs.enums import ChargeKind, DisputeStatus
 from demurly.store.db import Database
 
-_SHIPPED: set[int] = set()
+_SHIPPED: set[str] = set()
 _PERIOD: dict[int, int] = {}
 
 
 def _period(db: Database, world: World) -> int:
-    if id(db) not in _SHIPPED:
+    if str(db.path) not in _SHIPPED:
         ship(db, world)
-        _SHIPPED.add(id(db))
-    if id(db) not in _PERIOD:
+        _SHIPPED.add(str(db.path))
+    if str(db.path) not in _PERIOD:
         computed = compute_period(
             db,
             actor="desk",
@@ -25,8 +25,8 @@ def _period(db: Database, world: World) -> int:
             booking_code=world.booking,
             kind=ChargeKind.DEMURRAGE,
         )
-        _PERIOD[id(db)] = int(computed["id"])
-    return _PERIOD[id(db)]
+        _PERIOD[str(db.path)] = int(computed["id"])
+    return _PERIOD[str(db.path)]
 
 
 def _decided(db: Database, world: World, *, decided_on: str) -> None:

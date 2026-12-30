@@ -9,15 +9,15 @@ from demurly.domain.period_admin import compute_period
 from demurly.specs.enums import ChargeKind
 from demurly.store.db import Database
 
-_SHIPPED: set[int] = set()
+_SHIPPED: set[str] = set()
 _PERIOD: dict[int, int] = {}
 
 
 def _period(db: Database, world: World, kind: ChargeKind) -> int:
-    if id(db) not in _SHIPPED:
+    if str(db.path) not in _SHIPPED:
         ship(db, world)
-        _SHIPPED.add(id(db))
-    key = (id(db), kind.value)
+        _SHIPPED.add(str(db.path))
+    key = (str(db.path), kind.value)
     if key not in _PERIOD:
         computed = compute_period(
             db,

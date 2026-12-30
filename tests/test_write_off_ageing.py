@@ -11,12 +11,12 @@ from demurly.domain.write_off_ageing import write_off_ageing
 from demurly.specs.enums import ChargeKind
 from demurly.store.db import Database
 
-_SHIPPED: set[int] = set()
+_SHIPPED: set[str] = set()
 _NUMBER: dict[int, str] = {}
 
 
 def _number(db: Database, world: World) -> str:
-    if id(db) not in _SHIPPED:
+    if str(db.path) not in _SHIPPED:
         ship(db, world)
         compute_period(
             db,
@@ -28,9 +28,9 @@ def _number(db: Database, world: World) -> str:
         created = create_invoice(
             db, actor="desk", customer_code=world.customer, issued_on="2026-01-24"
         )
-        _SHIPPED.add(id(db))
-        _NUMBER[id(db)] = str(created.invoice["number"])
-    return _NUMBER[id(db)]
+        _SHIPPED.add(str(db.path))
+        _NUMBER[str(db.path)] = str(created.invoice["number"])
+    return _NUMBER[str(db.path)]
 
 
 def _written_off(db: Database, world: World, *, on: str = "2026-06-01") -> None:
