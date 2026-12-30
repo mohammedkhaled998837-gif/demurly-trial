@@ -1,0 +1,43 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tooling
+        run: python -m pip install build==1.2.2
+      - name: Build the wheel and the source archive
+        run: python -m build
+      - name: Check the artefacts install and answer
+        run: |
+          python -m pip install dist/*.whl
+          demurly --version
+          demurly --help > /dev/null
+      - name: Attach the artefacts to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${GITHUB_REF_NAME}" dist/* --clobber
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the image
+        run: docker build -t "demurly:${GITHUB_REF_NAME}" .
+      - name: Prove the image initialises a ledger and answers its own healthcheck
+        run: |
+          docker run --rm --entrypoint sh "demurly:${GITHUB_REF_NAME}" -c \
+            "demurly --db /tmp/desk.db init && demurly --db /tmp/desk.db health"

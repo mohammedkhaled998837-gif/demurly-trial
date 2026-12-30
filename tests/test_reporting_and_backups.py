@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import zipfile
 from pathlib import Path
 
@@ -394,7 +395,8 @@ def test_the_statement_export_writes_one_row_per_open_invoice(
     assert rows[0]["total"] == "30.00"
     assert rows[0]["outstanding"] == "30.00"
     assert int(rows[0]["days_late"]) >= 0
-    assert path.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":  # Windows has no owner-only mode bits
+        assert path.stat().st_mode & 0o777 == 0o600
 
 
 def test_the_statement_export_refuses_to_overwrite(

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import closing
+
+import pytest
+
 from conftest import World, ship
 from demurly.cli.main import main
 from demurly.domain.invoices import create_invoice
@@ -12,26 +16,18 @@ from demurly.domain.unchased_breaks import unchased_breaks
 from demurly.specs.enums import ChargeKind, ChaseChannel
 from demurly.store.db import Database
 
-_SHIPPED: set[int] = set()
-_NUMBER: dict[int, str] = {}
-
 
 def _number(db: Database, world: World) -> str:
-    if id(db) not in _SHIPPED:
-        ship(db, world)
-        compute_period(
-            db,
-            actor="desk",
-            container_number=world.container,
-            booking_code=world.booking,
-            kind=ChargeKind.DEMURRAGE,
-        )
-        created = create_invoice(
-            db, actor="desk", customer_code=world.customer, issued_on="2026-01-24"
-        )
-        _SHIPPED.add(id(db))
-        _NUMBER[id(db)] = str(created.invoice["number"])
-    return _NUMBER[id(db)]
+    ship(db, world)
+    compute_period(
+        db,
+        actor="desk",
+        container_number=world.container,
+        booking_code=world.booking,
+        kind=ChargeKind.DEMURRAGE,
+    )
+    created = create_invoice(db, actor="desk", customer_code=world.customer, issued_on="2026-01-24")
+    return str(created.invoice["number"])
 
 
 def _broken(db: Database, world: World) -> int:
@@ -61,6 +57,19 @@ def test_a_break_nobody_chased_is_named(db: Database, world: World) -> None:
     assert entry["days_late"] == 4
     assert entry["waited_days"] == 11
     assert payload["amount"] == "10.00"
+
+
+def test_reused_object_id_still_seeds_each_ledger(
+    db: Database, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Simulate Python reusing a released fixture's address without relying on test order."""
+    monkeypatch.setitem(globals(), "id", lambda _: 1)
+    with closing(Database.create(db.path.with_name("second.db"))) as other:
+        db.connection.backup(other.connection)
+        for ledger in (db, other):
+            _broken(ledger, world)
+            # One unchased promise per ledger, 1 x 10.00 = 10.00.
+            assert unchased_breaks(ledger, as_of="2026-02-20")["amount"] == "10.00"
 
 
 def test_a_chased_break_is_somebody_else_s_problem(db: Database, world: World) -> None:

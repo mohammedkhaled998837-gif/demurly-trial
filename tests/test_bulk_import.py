@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from conftest import World, ship
@@ -117,4 +118,5 @@ def test_the_invoice_register_carries_every_settlement_column(
     assert row["credited"] == "0.00"
     assert row["written_off"] == "0.00"
     assert row["status"] == "issued"
-    assert path.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":  # Windows has no owner-only mode bits
+        assert path.stat().st_mode & 0o777 == 0o600
