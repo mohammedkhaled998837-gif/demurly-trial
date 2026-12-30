@@ -1,0 +1,53 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+virtualenv/
+.tox/
+.hypothesis/
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Secrets and environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Runtime artefacts
+*.log
+*.sqlite-wal
+*.sqlite-shm
+node_modules/
+
+# Editors and platforms
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+*.orig
+*.rej
+
+# Internal working notes never belong in the product tree
+STATE.md
+TODO.md
+PLAN.md
+NOTES.md
+SCRATCH.md
+JOURNAL.md
+PROGRESS.md

@@ -1,0 +1,22 @@
+# A desk in one command: the ledger lives on a named volume, so a container
+# restart never loses a billing month.
+services:
+  desk:
+    build: .
+    image: demurly:local
+    command: ["--db", "/data/desk.db", "health"]
+    environment:
+      DEMURLY_DB: /data/desk.db
+      DEMURLY_LOG_LEVEL: info
+    volumes:
+      - ledger:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "demurly", "--db", "/data/desk.db", "health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+
+volumes:
+  ledger:
