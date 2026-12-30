@@ -8,8 +8,10 @@ extra carries a version range, and the script installs all of them.
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 PYPROJECT = ROOT / "pyproject.toml"
@@ -56,3 +58,23 @@ def test_the_script_runs_the_whole_suite() -> None:
     body = (ROOT / "scripts" / "fresh_install.py").read_text(encoding="utf-8")
     assert '"pytest"' in body
     assert "venv" in body
+
+
+def test_install_and_suite_use_the_new_environment() -> None:
+    module = _script()
+    executable = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+
+    def make_python(environment: Path) -> None:
+        python = environment / executable
+        python.parent.mkdir(parents=True)
+        python.touch()
+
+    with (
+        patch.object(module.venv.EnvBuilder, "create", side_effect=make_python) as create,
+        patch.object(module, "run", return_value=0) as run,
+    ):
+        assert module.main() == 0
+    python = str(create.call_args.args[0] / executable)
+    assert run.call_count == 4
+    assert all(call.args[0] == python for call in run.call_args_list)
+    run.assert_called_with(python, "-m", "pytest", "-q")
