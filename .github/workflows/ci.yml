@@ -34,6 +34,7 @@ jobs:
       - name: Typecheck
         run: mypy src
       - name: Release script refuses a broken tree
+        shell: bash
         run: python scripts/release.py 0.0.0 --dry-run || test $? -eq 1
       - name: Tests
         run: pytest --cov=demurly --cov-branch --cov-report=term-missing --cov-fail-under=93
