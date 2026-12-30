@@ -12,7 +12,7 @@ from demurly.specs.enums import ChargeKind, ChaseChannel
 from demurly.store.db import Database
 
 _SHIPPED: set[str] = set()
-_NUMBER: dict[int, str] = {}
+_NUMBER: dict[str, str] = {}
 
 
 def _number(db: Database, world: World) -> str:

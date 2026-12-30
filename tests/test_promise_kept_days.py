@@ -9,14 +9,14 @@ from demurly.domain.promises import break_promise, keep_promise, promise_payment
 from demurly.store.db import Database
 from money_helpers import bill
 
-_NUMBERS: dict[int, str] = {}
+_NUMBERS: dict[str, str] = {}
 
 
 def _billed(db: Database, world: World) -> str:
-    if id(db) not in _NUMBERS:
+    if str(db.path) not in _NUMBERS:
         ship(db, world)
-        _NUMBERS[id(db)] = str(bill(db, world)["number"])
-    return _NUMBERS[id(db)]
+        _NUMBERS[str(db.path)] = str(bill(db, world)["number"])
+    return _NUMBERS[str(db.path)]
 
 
 def _promise(db: Database, world: World, *, amount: str = "5.00") -> int:
