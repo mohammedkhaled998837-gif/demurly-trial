@@ -26,13 +26,12 @@ from demurly.domain.csv_io import (
 )
 
 
-def _import_and_report(runtime: Runtime, report: ImportReport) -> None:
-    """Print what an import accepted, and fail the command when a row was refused."""
-    emit(
-        report.as_dict(),
-        as_json=runtime.as_json,
-        text=f"accepted\t{report.accepted}\nrejected\t{len(report.rejected)}",
-    )
+def _emit_import(runtime: Runtime, report: ImportReport) -> None:
+    """Print an import report and fail the command when any row was refused."""
+    lines = [f"accepted\t{report.accepted}", f"rejected\t{len(report.rejected)}"]
+    for item in report.rejected:
+        lines.append(f"line {item['line']}\t{item['code']}\t{item['detail']}")
+    emit(report.as_dict(), as_json=runtime.as_json, text="\n".join(lines))
     if not report.ok:
         raise SystemExit(1)
 
@@ -49,23 +48,7 @@ def import_group() -> None:
 def import_moves_command(runtime: Runtime, path: Path, actor: str) -> None:
     """Import equipment moves from a CSV file."""
     report = import_moves(runtime.open(), actor=actor, path=path)
-    emit(
-        report.as_dict(),
-        as_json=runtime.as_json,
-        text=f"accepted\t{report.accepted}\nrejected\t{len(report.rejected)}",
-    )
-    if not report.ok:
-        raise SystemExit(1)
-
-
-def _emit_import(runtime: Runtime, report: ImportReport) -> None:
-    """Print an import report and fail the command when any row was refused."""
-    lines = [f"accepted\t{report.accepted}", f"rejected\t{len(report.rejected)}"]
-    for item in report.rejected:
-        lines.append(f"line {item['line']}\t{item['code']}\t{item['detail']}")
-    emit(report.as_dict(), as_json=runtime.as_json, text="\n".join(lines))
-    if not report.ok:
-        raise SystemExit(1)
+    _emit_import(runtime, report)
 
 
 @import_group.command("customers")
@@ -83,7 +66,7 @@ def import_customers_command(runtime: Runtime, path: Path, actor: str) -> None:
 @click.pass_obj
 def import_locations_command(runtime: Runtime, path: Path, actor: str) -> None:
     """Import ports, depots and warehouses from a CSV."""
-    _import_and_report(runtime, import_locations(runtime.open(), actor=actor, path=path))
+    _emit_import(runtime, import_locations(runtime.open(), actor=actor, path=path))
 
 
 @import_group.command("carriers")
@@ -92,7 +75,7 @@ def import_locations_command(runtime: Runtime, path: Path, actor: str) -> None:
 @click.pass_obj
 def import_carriers_command(runtime: Runtime, path: Path, actor: str) -> None:
     """Import shipping lines from a CSV."""
-    _import_and_report(runtime, import_carriers(runtime.open(), actor=actor, path=path))
+    _emit_import(runtime, import_carriers(runtime.open(), actor=actor, path=path))
 
 
 @import_group.command("tariffs")
@@ -102,13 +85,7 @@ def import_carriers_command(runtime: Runtime, path: Path, actor: str) -> None:
 def import_tariffs_command(runtime: Runtime, path: Path, actor: str) -> None:
     """Import a carrier rate card from a CSV."""
     report = import_tariffs(runtime.open(), actor=actor, path=path)
-    emit(
-        report.as_dict(),
-        as_json=runtime.as_json,
-        text=f"accepted\t{report.accepted}\nrejected\t{len(report.rejected)}",
-    )
-    if not report.ok:
-        raise SystemExit(1)
+    _emit_import(runtime, report)
 
 
 @import_group.command("bookings")
@@ -118,13 +95,7 @@ def import_tariffs_command(runtime: Runtime, path: Path, actor: str) -> None:
 def import_bookings_command(runtime: Runtime, path: Path, actor: str) -> None:
     """Import bookings from a CSV."""
     report = import_bookings(runtime.open(), actor=actor, path=path)
-    emit(
-        report.as_dict(),
-        as_json=runtime.as_json,
-        text=f"accepted\t{report.accepted}\nrejected\t{len(report.rejected)}",
-    )
-    if not report.ok:
-        raise SystemExit(1)
+    _emit_import(runtime, report)
 
 
 @import_group.command("payments")
@@ -134,13 +105,7 @@ def import_bookings_command(runtime: Runtime, path: Path, actor: str) -> None:
 def import_payments_command(runtime: Runtime, path: Path, actor: str) -> None:
     """Import payments from a bank export."""
     report = import_payments(runtime.open(), actor=actor, path=path)
-    emit(
-        report.as_dict(),
-        as_json=runtime.as_json,
-        text=f"accepted\t{report.accepted}\nrejected\t{len(report.rejected)}",
-    )
-    if not report.ok:
-        raise SystemExit(1)
+    _emit_import(runtime, report)
 
 
 @import_group.command("containers")

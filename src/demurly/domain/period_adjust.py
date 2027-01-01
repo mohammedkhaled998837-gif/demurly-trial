@@ -30,11 +30,14 @@ def void_period(db: Database, *, actor: str, period_id: int, reason: str) -> dic
         if period["status"] in {PeriodStatus.INVOICED.value, PeriodStatus.DISPUTED.value}:
             raise DemurlyError(
                 ErrorCode.PERIOD_STATE,
-                f"period #{period_id} is {period['status']}; void its invoice or decide its "
-                "dispute first",
+                f"period #{period_id} is {period['status']}. Use clock show --period "
+                f"{period_id} and dispute list or invoice list to locate the linked entry. "
+                "For a date error use move list then move correct --id ID --on DAY "
+                "--reason REASON --actor CLERK.",
                 field="period",
             )
         justification = require_text(reason, field="reason", limit=500)
+        periods.remember_period(conn, period_id)
         periods.set_period_status(conn, period_id, PeriodStatus.VOID)
         audit.record(
             conn,

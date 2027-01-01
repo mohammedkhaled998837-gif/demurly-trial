@@ -319,7 +319,7 @@ def report_terms_drift(runtime: Runtime, customer_code: str | None, segment: str
     """Customers whose terms have drifted from the trade's policy."""
     from demurly.domain.terms_drift import terms_drift
 
-    payload = terms_drift(runtime.open(), segment=segment or customer_code)
+    payload = terms_drift(runtime.open(), segment=segment, customer_code=customer_code)
     text = table(
         payload["customers"],
         ["customer", "segment", "terms", "policy_terms", "credit_limit", "policy_limit"],

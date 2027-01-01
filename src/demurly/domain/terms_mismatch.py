@@ -22,10 +22,10 @@ def terms_mismatch(db: Database) -> dict[str, Any]:
         db.connection,
         """
         SELECT v.number AS invoice_number, v.issued_on, v.due_on, v.total_cents, v.status,
-               cu.code AS customer_code, cu.payment_terms_days
+               cu.code AS customer_code, v.terms_days AS payment_terms_days
         FROM invoices v
         JOIN customers cu ON cu.id = v.customer_id
-        WHERE v.status <> 'void' AND cu.payment_terms_days > 0
+        WHERE v.status <> 'void' AND v.terms_days > 0
         ORDER BY v.issued_on DESC, v.number
         """,
         {},

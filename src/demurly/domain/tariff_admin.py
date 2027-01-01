@@ -7,7 +7,7 @@ from typing import Any
 from demurly.domain.tariffs import parse_tiers, serialise_tiers, validate_free_days
 from demurly.specs.enums import ChargeKind, DayBasis
 from demurly.specs.errors import DemurlyError, ErrorCode
-from demurly.store import audit, equipment, organisation, tariffs
+from demurly.store import audit, equipment, organisation, tariff_terms, tariffs
 from demurly.store.db import Database
 
 
@@ -62,8 +62,9 @@ def revise_tariff(
     free_days: int,
     day_basis: DayBasis,
     tiers: list[dict[str, Any]],
+    effective_on: str | None = None,
 ) -> dict[str, Any]:
-    """Replace the terms of an existing tariff, keeping one row per clock."""
+    """Replace the terms of an existing tariff for the clocks that start from a day on."""
     validated = parse_tiers(tiers)
     with db.transaction() as conn:
         carrier = organisation.get_carrier(conn, carrier_code)
@@ -82,6 +83,7 @@ def revise_tariff(
                 field="tariff",
             )
         validate_free_days(free_days)
+        since = tariff_terms.keep_terms(conn, tariff_terms.CARRIER, int(tariff["id"]), effective_on)
         conn.execute(
             """
             UPDATE tariffs
@@ -101,6 +103,6 @@ def revise_tariff(
             action="tariff.revised",
             entity="tariff",
             entity_id=int(tariff["id"]),
-            detail={"free_days": free_days, "basis": day_basis.value},
+            detail={"free_days": free_days, "basis": day_basis.value, "from": since},
         )
-        return tariffs.get_tariff(conn, int(tariff["id"]))
+        return {**tariffs.get_tariff(conn, int(tariff["id"])), "from": since}

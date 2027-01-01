@@ -21,9 +21,13 @@ from demurly.specs.schema import MIGRATIONS, SCHEMA_VERSION
 FILE_MODE = 0o600
 
 
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def utc_now() -> str:
     """Timestamp written into audit rows, in UTC with an explicit offset."""
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return now().isoformat(timespec="seconds")
 
 
 # Savepoint names are the only identifiers this module puts into SQL text, so they come
@@ -50,6 +54,7 @@ class Database:
         self._conn = connection
         self.path = path
         self._depth = 0
+        self.upgrades: list[int] = []
 
     # ------------------------------------------------------------------ open
     @classmethod
@@ -79,7 +84,11 @@ class Database:
                 field="db",
             )
         database = cls._connect(path)
-        database.apply_migrations()
+        try:
+            database.upgrades = database.apply_migrations()
+        except BaseException:
+            database.close()
+            raise
         return database
 
     @classmethod
@@ -139,6 +148,10 @@ class Database:
                 with self.transaction():
                     for statement in migration.statements:
                         self._conn.execute(statement)
+                    if migration.version == 28:
+                        from demurly.store.legacy import recover_terms
+
+                        recover_terms(self._conn)
                     self._conn.execute(
                         "INSERT INTO schema_migrations "
                         "(version, name, applied_at) VALUES (?, ?, ?)",

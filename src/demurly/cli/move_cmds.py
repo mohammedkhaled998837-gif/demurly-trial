@@ -6,7 +6,7 @@ import click
 
 from demurly.cli.main import Runtime
 from demurly.cli.render import emit, table
-from demurly.domain.moves import record_move
+from demurly.domain.moves import record_move, remove_move
 from demurly.specs.enums import MoveKind
 from demurly.store import equipment, moves
 
@@ -82,8 +82,88 @@ def move_list(
     rows = moves.list_moves(
         db.connection, container_id=container_id, booking_id=booking_id, limit=limit
     )
+    for row in rows:
+        changes = [
+            dict(item)
+            for item in db.connection.execute(
+                "SELECT * FROM move_changes WHERE move_id=? ORDER BY id", (row["id"],)
+            )
+        ]
+        row["original_on"] = changes[0]["previous_on"] if changes else row["occurred_on"]
+        row["changes"] = changes
     emit(
         rows,
         as_json=runtime.as_json,
-        text=table(rows, ["occurred_on", "container_number", "kind", "location_code", "note"]),
+        text=table(
+            rows,
+            [
+                "id",
+                "occurred_on",
+                "container_number",
+                "kind",
+                "location_code",
+                "note",
+                "original_on",
+                "recorded_by",
+                "created_at",
+                "changes",
+            ],
+        ),
     )
+
+
+@move_group.command("remove")
+@click.option("--id", "move_id", type=int, required=True)
+@click.option("--reason", required=True)
+@click.option("--actor", required=True)
+@click.pass_obj
+def move_remove(runtime: Runtime, move_id: int, reason: str, actor: str) -> None:
+    """Take back a container's newest move, recorded on the wrong box or booking."""
+    result = remove_move(runtime.open(), actor=actor, move_id=move_id, reason=reason)
+    emit(
+        result,
+        as_json=runtime.as_json,
+        text=f"{result['kind']} #{move_id} of {result['container']} on {result['occurred_on']} "
+        f"removed. The container is {result['container_status']}.",
+    )
+
+
+@move_group.command("correct")
+@click.option("--id", "move_id", type=int)
+@click.option("--container", "container_number")
+@click.option("--booking", "booking_code")
+@click.option("--kind", type=click.Choice([item.value for item in MoveKind]))
+@click.option("--on", "occurred_on", required=True)
+@click.option("--actor", required=True)
+@click.option("--reason", required=True)
+@click.pass_obj
+def move_correct(
+    runtime: Runtime,
+    move_id: int | None,
+    container_number: str | None,
+    booking_code: str | None,
+    kind: str | None,
+    occurred_on: str,
+    actor: str,
+    reason: str,
+) -> None:
+    """Correct a move by ID or by container, booking and kind."""
+    from demurly.domain.corrections import correct_move
+
+    result = correct_move(
+        runtime.open(),
+        move_id=move_id,
+        container_number=container_number,
+        booking_code=booking_code,
+        kind=kind,
+        occurred_on=occurred_on,
+        actor=actor,
+        reason=reason,
+    )
+    lines = [
+        f"{result['kind']} #{result['id']} {result['previous_on']} to {occurred_on} "
+        f"by {actor} at {result['changed_at']} ({reason})"
+    ]
+    for row in result["clocks"]:
+        lines.append("  ".join(f"{key} {value}" for key, value in row.items()))
+    emit(result, as_json=runtime.as_json, text="\n".join(lines))

@@ -30,26 +30,41 @@ def monthly_pack(db: Database, *, month: str, compare: bool = False) -> dict[str
     where disputes doubled.
     """
     start, end = _window(month)
-    pack: dict[str, Any] = {
-        "month": month,
-        "window": [start.isoformat(), end.isoformat()],
-        "periods": _periods(db, start, end),
-        "invoices": _invoices(db, month),
-        "disputes": _disputes(db, start, end),
-        "held": _held(db, end),
-        "dso": _dso(db, end),
-        "provision": _provision(db, end),
-        "promises": _promises(db, end),
-        "credit": _credit(db, end),
-        "segments": _segments(db, end),
-        "overdue": _overdue(db, end),
-        "accrual": _accrual(db, end),
-        "plans": _plans(db, end),
-        "cheques": _cheques(db, end),
-        "vat_output": vat_return(db, start_on=start.isoformat(), end_on=end.isoformat())[
-            "total_vat"
-        ],
-    }
+    from demurly.store.history import at_day
+    from demurly.store.money_days import movements
+
+    with at_day(db, end.isoformat()):
+        pack: dict[str, Any] = {
+            "month": month,
+            "movements": [
+                {
+                    "day": r["day"],
+                    "event": r["event"],
+                    "customer": r["customer"],
+                    "invoice": r["number"],
+                    "amount": format_cents(r["cents"]),
+                    "vat": format_cents(r["tax"]),
+                }
+                for r in movements(db.connection, start=start.isoformat(), end=end.isoformat())
+            ],
+            "window": [start.isoformat(), end.isoformat()],
+            "periods": _periods(db, start, end),
+            "invoices": _invoices(db, month),
+            "disputes": _disputes(db, start, end),
+            "held": _held(db, end),
+            "dso": _dso(db, end),
+            "provision": _provision(db, end),
+            "promises": _promises(db, end),
+            "credit": _credit(db, end),
+            "segments": _segments(db, end),
+            "overdue": _overdue(db, end),
+            "accrual": _accrual(db, end),
+            "plans": _plans(db, end),
+            "cheques": _cheques(db, end),
+            "vat_output": vat_return(db, start_on=start.isoformat(), end_on=end.isoformat())[
+                "total_vat"
+            ],
+        }
     if compare:
         pack.update(_against_previous(db, month, pack))
     return pack
@@ -99,9 +114,9 @@ def _invoices(db: Database, month: str) -> dict[str, Any]:
     """How many invoices the month issued, and for how much."""
     row = db.connection.execute(
         """
-        SELECT count(*) AS invoices, sum(total_cents) AS total_cents
-        FROM invoices
-        WHERE substr(issued_on, 1, 7) = :month AND status <> 'void'
+        SELECT sum(issued) AS invoices, sum(total_cents) AS total_cents
+        FROM revenue_events
+        WHERE substr(issued_on, 1, 7) = :month
         """,
         {"month": month},
     ).fetchone()
@@ -111,21 +126,17 @@ def _invoices(db: Database, month: str) -> dict[str, Any]:
 
 
 def _disputes(db: Database, start: date, end: date) -> dict[str, Any]:
-    """How many disputes the month's periods drew, and what was waived on them."""
+    """Count claims at opening and recognise waivers at decision."""
     row = db.connection.execute(
         """
-        SELECT count(*) AS disputes,
-               COALESCE(sum(CASE WHEN d.status = 'upheld' THEN d.waiver_cents ELSE 0 END), 0)
-                   AS waived
-        FROM disputes d
-        JOIN charge_periods p ON p.id = d.period_id
-        WHERE p.start_on BETWEEN :start AND :end AND p.status <> 'void'
+        SELECT (SELECT count(*) FROM disputes WHERE opened_on BETWEEN :start AND :end)
+                  AS disputes,
+               coalesce(-sum(cents),0) AS waived
+        FROM money_events WHERE event='dispute_waiver' AND day BETWEEN :start AND :end
         """,
         {"start": start.isoformat(), "end": end.isoformat()},
     ).fetchone()
-    count = int(row["disputes"] or 0) if row is not None else 0
-    waived = int(row["waived"] or 0) if row is not None else 0
-    return {"count": count, "waived": format_cents(waived)}
+    return {"count": int(row["disputes"]), "waived": format_cents(int(row["waived"]))}
 
 
 def _held(db: Database, end: date) -> dict[str, Any]:

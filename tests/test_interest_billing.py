@@ -54,7 +54,7 @@ def test_the_interest_becomes_an_invoice_of_its_own(db: Database, world: World) 
     assert "Interest on INV-2026-00001" in view["lines"][0]["description"]
 
 
-def test_the_interest_carries_the_customers_vat(db: Database, world: World) -> None:
+def test_interest_is_exempt_even_for_a_taxable_customer(db: Database, world: World) -> None:
     invoice = _overdue_invoice(db, world)
     update_customer_terms(db, actor="credit", code=world.customer, vat_bp=1400)
     result = charge_interest(
@@ -62,8 +62,8 @@ def test_the_interest_carries_the_customers_vat(db: Database, world: World) -> N
     )
     raised = result["invoices"][0]
     assert raised["interest"] == "0.44"
-    assert raised["vat"] == "0.06"
-    assert raised["total"] == "0.50"
+    assert raised["vat"] == "0.00"
+    assert raised["total"] == "0.44"
 
 
 def test_a_second_run_on_the_same_day_is_refused(db: Database, world: World) -> None:

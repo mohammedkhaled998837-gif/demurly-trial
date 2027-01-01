@@ -5,7 +5,12 @@ from __future__ import annotations
 from typing import Any
 
 from demurly.domain.identifiers import require_text
-from demurly.domain.invoice_guards import positive_cents, require_live_invoice, require_within
+from demurly.domain.invoice_guards import (
+    positive_cents,
+    require_issued,
+    require_live_invoice,
+    require_within,
+)
 from demurly.domain.invoices import invoice_view
 from demurly.domain.payments import refresh_invoice_status
 from demurly.specs.errors import DemurlyError, ErrorCode
@@ -27,6 +32,7 @@ def credit_invoice(
     with db.transaction() as conn:
         invoice = billing.get_invoice(conn, number)
         require_live_invoice(invoice)
+        require_issued(invoice, issued_on, option="--issued")
         settled = receipts.settled_cents(conn, int(invoice["id"]))
         remaining = int(invoice["total_cents"]) - settled
         require_within(remaining, cents, label="credit", invoice=invoice)
@@ -70,6 +76,7 @@ def write_off_invoice(
     with db.transaction() as conn:
         invoice = billing.get_invoice(conn, number)
         require_live_invoice(invoice)
+        require_issued(invoice, written_on, option="--written-on")
         remaining = int(invoice["total_cents"]) - receipts.settled_cents(conn, int(invoice["id"]))
         require_within(remaining, cents, label="write-off", invoice=invoice)
         creator = audit.actor_of(
@@ -122,6 +129,11 @@ def reverse_credit_note(
                 field="number",
             )
         justification = require_text(reason, field="reason", limit=500)
+        if reversed_on < note["issued_on"]:
+            raise DemurlyError(
+                ErrorCode.INVALID_DATE,
+                f"Use invoice reverse-credit --reversed-on {note['issued_on']} or later.",
+            )
         receipts.reverse_credit_note_row(
             conn, note_id=int(note["id"]), reversed_on=reversed_on, reason=justification
         )
@@ -155,6 +167,11 @@ def reverse_write_off(
                 field="number",
             )
         justification = require_text(reason, field="reason", limit=500)
+        if reversed_on < given_up["written_on"]:
+            raise DemurlyError(
+                ErrorCode.INVALID_DATE,
+                f"Use invoice reverse-write-off --reversed-on {given_up['written_on']} or later.",
+            )
         receipts.reverse_write_off_row(
             conn, write_off_id=int(given_up["id"]), reversed_on=reversed_on, reason=justification
         )

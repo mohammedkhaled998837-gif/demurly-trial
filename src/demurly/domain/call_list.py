@@ -78,6 +78,8 @@ def call_list(
     )
     rows: list[dict[str, Any]] = []
     for code in codes:
+        if wanted is not None and code != wanted:
+            continue
         exposure_row: Mapping[str, Any] = exposures.get(code, {})
         ageing_row = ageings.get(code, {})
         promised_row = promised_rows.get(code, {})

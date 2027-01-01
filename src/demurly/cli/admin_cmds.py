@@ -81,8 +81,21 @@ def doctor(runtime: Runtime, codes: bool) -> None:
         raise SystemExit(1)
 
 
+@click.command("upgrade")
+@click.pass_obj
+def upgrade(runtime: Runtime) -> None:
+    """Apply missing migrations and report the ledger version."""
+    db = runtime.open()
+    emit(
+        {"schema_version": db.schema_version, "applied": db.upgrades},
+        as_json=runtime.as_json,
+        text=f"schema {db.schema_version} applied {db.upgrades}",
+    )
+
+
 def register(group: click.Group) -> None:
     """Attach the administrative commands to the root group."""
     group.add_command(init)
+    group.add_command(upgrade)
     group.add_command(doctor)
     group.add_command(health)

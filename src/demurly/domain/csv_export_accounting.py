@@ -53,14 +53,36 @@ def export_statement(
     payload = statement(
         db, customer_code=customer_code, as_of=as_of, start_on=start_on, end_on=end_on
     )
-    with csv_writer(path, STATEMENT_COLUMNS) as writer:
+    # A window can have activity against a bill issued months earlier.
+    issued = {r["number"] for r in payload["invoices"]}
+    events = (
+        [r for r in payload["movements"] if r["event"] != "invoice" or r["invoice"] not in issued]
+        if payload["window"]
+        else []
+    )
+    columns = (
+        (*STATEMENT_COLUMNS, "event", "event_on", "movement", "movement_vat")
+        if payload["window"]
+        else STATEMENT_COLUMNS
+    )
+    with csv_writer(path, columns) as writer:
         for row in payload["invoices"]:
             writer.writerow({column: row[column] for column in STATEMENT_COLUMNS})
+        for event in events:
+            writer.writerow(
+                {
+                    "number": event["invoice"],
+                    "event": event["event"],
+                    "event_on": event["day"],
+                    "movement": event["amount"],
+                    "movement_vat": event["vat"],
+                }
+            )
     return {
         "path": str(path),
         "customer": payload["customer_code"],
         "as_of": payload["as_of"],
-        "rows": len(payload["invoices"]),
+        "rows": len(payload["invoices"]) + len(events),
         "outstanding_cents": payload["outstanding_cents"],
         "credit_cents": payload["credit_cents"],
         "held_account": payload["held_account"],
@@ -80,6 +102,9 @@ def export_pack(db: Database, *, path: Path, month: str, compare: bool = False) 
         lines.append({"section": section, "line": line, "value": str(value)})
 
     add("month", "month", payload["month"])
+    for event in payload["movements"]:
+        label = f"{event['day']} {event['customer']} {event['event']} {event['invoice'] or ''}"
+        add("movements", label.rstrip(), event["amount"])
     add("month", "window_start", payload["window"][0])
     add("month", "window_end", payload["window"][1])
     for row in payload["periods"]:

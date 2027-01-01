@@ -146,6 +146,8 @@ def _closed_bookings_with_clocks(conn: Any) -> list[str]:
           AND EXISTS (
               SELECT 1 FROM moves m JOIN containers c ON c.id = m.container_id
               WHERE m.booking_id = b.id AND c.status IN ('discharged', 'gated_out')
+                AND m.booking_id = (SELECT n.booking_id FROM moves n WHERE n.container_id = c.id
+                                      ORDER BY n.occurred_on DESC, n.id DESC LIMIT 1)
           )
         """,
     )

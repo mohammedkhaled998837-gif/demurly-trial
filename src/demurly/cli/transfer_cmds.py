@@ -29,9 +29,6 @@ from demurly.domain.csv_export_desk import (
     export_held,
     export_promises,
 )
-from demurly.domain.csv_io import (
-    ImportReport,
-)
 from demurly.domain.importexport import export_backup, restore_backup
 from demurly.domain.money import format_cents
 from demurly.domain.register_export import export_bookings, export_containers, export_customers
@@ -44,17 +41,6 @@ def _export_and_report(runtime: Runtime, result: dict[str, object]) -> None:
         as_json=runtime.as_json,
         text=f"path\t{result['path']}\nrows\t{result['rows']}",
     )
-
-
-def _import_and_report(runtime: Runtime, report: ImportReport) -> None:
-    """Print what an import accepted, and fail the command when a row was refused."""
-    emit(
-        report.as_dict(),
-        as_json=runtime.as_json,
-        text=f"accepted\t{report.accepted}\nrejected\t{len(report.rejected)}",
-    )
-    if not report.ok:
-        raise SystemExit(1)
 
 
 @click.group("backup")

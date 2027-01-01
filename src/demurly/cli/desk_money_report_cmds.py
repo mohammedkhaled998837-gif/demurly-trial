@@ -78,7 +78,9 @@ def report_revenue(
     )
     if by_carrier:
         text = table(
-            reporting.revenue_by_carrier(runtime.open(), start_on=start_on, end_on=end_on),
+            reporting.revenue_by_carrier(
+                runtime.open(), start_on=start_on, end_on=end_on, customer_code=customer_code
+            ),
             ["carrier", "invoices", "amount", "share"],
         )
         emit(payload, as_json=runtime.as_json, text=text)
@@ -196,15 +198,9 @@ def report_dispute_ageing(
     """The open disputes by how long they have stood."""
     from demurly.domain.dispute_ageing import open_dispute_ageing
 
-    payload = open_dispute_ageing(runtime.open(), as_of=as_of or reporting.today().isoformat())
-    if customer_code:
-        wanted = customer_code.strip().upper()
-        payload["disputes"] = [
-            entry for entry in payload["disputes"] if str(entry["customer"]).upper() == wanted
-        ]
-        payload["by_customer"] = [
-            entry for entry in payload["by_customer"] if str(entry["customer"]).upper() == wanted
-        ]
+    payload = open_dispute_ageing(
+        runtime.open(), customer_code=customer_code, as_of=as_of or reporting.today().isoformat()
+    )
     text = table(
         payload["disputes"],
         ["dispute", "customer", "container", "opened_on", "days_open", "amount"],
@@ -242,17 +238,10 @@ def report_unbilled_age(
 
     payload = unbilled_age(
         runtime.open(),
+        customer_code=customer_code,
         as_of=as_of or reporting.today().isoformat(),
         min_amount_cents=parse_cents(min_amount, field="min_amount"),
     )
-    if customer_code:
-        wanted = customer_code.strip().upper()
-        payload["periods"] = [
-            entry for entry in payload["periods"] if str(entry["customer"]).upper() == wanted
-        ]
-        payload["by_customer"] = [
-            entry for entry in payload["by_customer"] if str(entry["customer"]).upper() == wanted
-        ]
     text = table(
         payload["periods"],
         ["period", "customer", "container", "kind", "end_on", "days_waiting", "amount"],

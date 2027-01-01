@@ -23,31 +23,48 @@ def cheque_flow(
     since: str | None = None,
     customer_code: str | None = None,
 ) -> dict[str, Any]:
-    """The drawer by month of receipt, with what became of each month's paper.
+    """Receipts, presentations and outcomes belong to their own calendar months."""
+    from demurly.store.money_days import movements
 
-    A cheque counts in the month it was received, whatever later happened to it,
-    because that is the month the customer paid with paper and the month the
-    decision to accept it was taken. ``cleared_days`` averages only the cheques
-    that did clear, so one cheque still sitting in the drawer does not make the
-    month look slow.
-    """
-    rows = cheques_store.list_cheques(db.connection)
-    wanted = None if customer_code is None else customer_code.strip().upper()
-    start = None if since is None else parse_date(since, field="since")
+    register = {r["id"]: r for r in cheques_store.list_cheques(db.connection)}
+    events = movements(db.connection, customer=customer_code)
+    if since:
+        parse_date(since, field="since")
     months: dict[str, dict[str, Any]] = {}
     banks: dict[str, dict[str, Any]] = {}
     accounts: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        code = str(row["customer_code"])
-        if wanted is not None and code.upper() != wanted:
+    held = held_amount = 0
+    for item in events:
+        if not item["event"].startswith("cheque"):
             continue
-        received = str(row["received_on"])
-        if start is not None and days_between(start, parse_date(received, field="received_on")) < 0:
-            continue
-        month = months.setdefault(
-            received[:7],
+        row = register[item["source_id"]]
+        code = row["customer_code"]
+        received = row["received_on"]
+        amount = abs(item["cents"])
+        entering = item["event"] in {"cheque", "cheque_redeposited"}
+        opening = since is not None and item["day"] < since
+        bank = _bank(str(row["bank"] or ""))
+        bank_row = banks.setdefault(
+            bank,
             {
-                "month": received[:7],
+                "bank": bank,
+                "cheques": 0,
+                "received_cents": 0,
+                "cleared_cents": 0,
+                "bounced_cents": 0,
+                "held_cents": 0,
+            },
+        )
+        bank_row["held_cents"] += amount if entering else -amount
+        if opening:
+            held += 1 if entering else -1
+            held_amount += amount if entering else -amount
+            continue
+        period = item["day"][:7]
+        month = months.setdefault(
+            period,
+            {
+                "month": period,
                 "cheques": 0,
                 "received_cents": 0,
                 "cleared": 0,
@@ -61,41 +78,32 @@ def cheque_flow(
                 "_cleared_count": 0,
             },
         )
-        amount = int(row["amount_cents"])
-        month["cheques"] += 1
-        month["received_cents"] += amount
-        status = str(row["status"])
+        status = item["event"].removeprefix("cheque_")
+        if status in {"cheque", "redeposited"}:
+            status = "held"
+        else:
+            month["held"] -= 1
+            month["held_cents"] -= amount
+        incoming = int(item["event"] == "cheque")
+        month["cheques"] += incoming
+        month["received_cents"] += amount * incoming
         account = accounts.setdefault(
             code, {"customer": code, "cheques": 0, "received_cents": 0, "bounced_cents": 0}
         )
-        account["cheques"] = int(account["cheques"]) + 1
-        account["received_cents"] = int(account["received_cents"]) + amount
+        account["cheques"] = int(account["cheques"]) + incoming
+        account["received_cents"] = int(account["received_cents"]) + amount * incoming
         if status == "bounced":
             account["bounced_cents"] = int(account["bounced_cents"]) + amount
-        bank = _bank(str(row["bank"] or ""))
-        bank_row = banks.setdefault(
-            bank,
-            {
-                "bank": bank,
-                "cheques": 0,
-                "received_cents": 0,
-                "cleared_cents": 0,
-                "bounced_cents": 0,
-                "held_cents": 0,
-            },
-        )
-        bank_row["cheques"] = int(bank_row["cheques"]) + 1
-        bank_row["received_cents"] = int(bank_row["received_cents"]) + amount
+        bank_row["cheques"] = int(bank_row["cheques"]) + incoming
+        bank_row["received_cents"] = int(bank_row["received_cents"]) + amount * incoming
         if status == "cleared":
             bank_row["cleared_cents"] = int(bank_row["cleared_cents"]) + amount
         elif status == "bounced":
             bank_row["bounced_cents"] = int(bank_row["bounced_cents"]) + amount
-        elif status == "held":
-            bank_row["held_cents"] = int(bank_row["held_cents"]) + amount
         if status == "cleared":
             month["cleared"] += 1
             month["cleared_cents"] += amount
-            settled = row["settled_on"]
+            settled = item["day"]
             if settled:
                 month["clearing_days"] += days_between(
                     parse_date(received, field="received_on"),
@@ -111,6 +119,11 @@ def cheque_flow(
         else:
             month["cancelled"] += 1
     ordered = [months[key] for key in sorted(months)]
+    for month in ordered:
+        held += month["held"]
+        held_amount += month["held_cents"]
+        month["held"] = held
+        month["held_cents"] = held_amount
     for month in ordered:
         count = month.pop("_cleared_count")
         month["received"] = format_cents(int(month["received_cents"]))
@@ -131,6 +144,7 @@ def cheque_flow(
             "bounce_rate": _rate(int(bucket["bounced_cents"]), int(bucket["received_cents"])),
         }
         for bucket in banks.values()
+        if any(v for k, v in bucket.items() if k != "bank")
     ]
     bank_rows.sort(key=lambda row: (-float(row["bounce_rate"]), -int(row["cheques"])))
     customer_rows = [
@@ -152,7 +166,7 @@ def cheque_flow(
         "received": _money(ordered, "received_cents"),
         "cleared": _money(ordered, "cleared_cents"),
         "bounced": _money(ordered, "bounced_cents"),
-        "held": _money(ordered, "held_cents"),
+        "held": format_cents(held_amount),
         "bounce_rate": _rate(
             sum(int(row["bounced_cents"]) for row in ordered),
             sum(int(row["received_cents"]) for row in ordered),

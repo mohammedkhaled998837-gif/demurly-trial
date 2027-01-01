@@ -10,19 +10,31 @@ from demurly.store.query import fetch_all
 
 
 def invoice_status_mix(db: Database, *, months: int = 6) -> dict[str, Any]:
-    """Invoices grouped by the month they were issued in and the state they are in now.
-
-    The state is today's, not the month's, so a month that looked settled in the report
-    may since have gone back to open; that is the honest reading, because the desk cares
-    what is still owed rather than what was owed then. Only the last few months are
-    shown, and the share is of the bills rather than of the money.
-    """
+    """Invoices grouped by their issue month and status at that month end."""
     rows = fetch_all(
         db.connection,
         """
-        SELECT substr(issued_on, 1, 7) AS month, status,
-               count(*) AS invoices, coalesce(sum(total_cents), 0) AS cents
-        FROM invoices
+        WITH settled AS (
+            SELECT v.id,substr(v.issued_on,1,7) AS month,v.total_cents,
+                substr(v.voided_on,1,7)<=substr(v.issued_on,1,7) AS voided,
+                -sum(CASE WHEN e.event IN ('allocation','release') THEN e.cents ELSE 0 END) paid,
+                -sum(CASE WHEN e.event IN ('credit_note','credit_reversal')
+                          THEN e.cents ELSE 0 END) credited,
+                -sum(CASE WHEN e.event IN ('write_off','write_off_reversal')
+                          THEN e.cents ELSE 0 END) lost
+            FROM invoices v LEFT JOIN money_events e ON e.invoice_id=v.id
+                AND substr(e.day,1,7)<=substr(v.issued_on,1,7)
+            GROUP BY v.id
+        )
+        SELECT month, CASE
+            WHEN voided THEN 'void'
+            WHEN paid>=total_cents THEN 'paid'
+            WHEN paid+credited>=total_cents THEN 'credited'
+            WHEN paid+credited+lost>=total_cents THEN 'written_off'
+            WHEN paid+credited+lost>0 THEN 'partially_paid'
+            ELSE 'issued' END AS status,
+            count(*) AS invoices, sum(total_cents) AS cents
+        FROM settled
         GROUP BY month, status
         ORDER BY month DESC, invoices DESC, status
         """,

@@ -16,7 +16,7 @@ from demurly.domain.identifiers import require_text
 from demurly.domain.interest import _contracted_rates, late_interest
 from demurly.domain.invoice_pricing import _require_credit
 from demurly.domain.invoices import next_invoice_number
-from demurly.domain.money import apply_basis_points, cents_of, format_cents
+from demurly.domain.money import cents_of, format_cents
 from demurly.specs.errors import DemurlyError, ErrorCode
 from demurly.store import audit, billing, invoice_balances, organisation
 from demurly.store.db import Database
@@ -38,6 +38,9 @@ def charge_interest(
     is zero is skipped: a contract that charges no interest is not a contract with
     a zero bill waiting for it.
     """
+    from demurly.domain.dates import event_date
+
+    event_date(as_of, field="as_of")
     if annual_rate_bp is None and not any(_contracted_rates(db).values()):
         raise DemurlyError(
             ErrorCode.INVALID_VALUE,
@@ -146,7 +149,8 @@ def _billed_per_invoice(conn: Any, *, customer_id: int, as_of: str) -> dict[int,
         FROM invoice_lines l
         JOIN invoices i ON i.id = l.invoice_id
         WHERE i.customer_id = :customer AND i.kind = :kind AND i.status <> 'void'
-          AND i.issued_on <= :as_of AND l.source_invoice_id IS NOT NULL
+          AND coalesce(i.interest_through,i.issued_on) <= :as_of
+          AND l.source_invoice_id IS NOT NULL
         GROUP BY l.source_invoice_id
         """,
         {"customer": customer_id, "kind": INTEREST_KIND, "as_of": as_of},
@@ -181,6 +185,15 @@ def _raise(
     day = report["as_of"]
     plan = _plan(conn, customer, rows=rows, report=report)
     lines = plan["lines"]
+    for line in lines:
+        if conn.execute(
+            """SELECT 1 FROM archived_lines l JOIN invoices v ON v.id=l.invoice_id
+            WHERE v.kind='interest' AND l.source_invoice_id=? AND v.voided_on>?""",
+            (line["source_invoice_id"], day),
+        ).fetchone():
+            from demurly.store.db import utc_now
+
+            day = utc_now()[:10]
     net = plan["net"]
     vat = plan["vat"]
     total = plan["total"]
@@ -188,6 +201,7 @@ def _raise(
     invoice_id = _store_interest_invoice(
         conn, customer=customer, number=number, day=day, net=net, vat=vat, total=total
     )
+    conn.execute("UPDATE invoices SET interest_through=? WHERE id=?", (report["as_of"], invoice_id))
     for line in lines:
         billing.insert_line(
             conn,
@@ -209,7 +223,8 @@ def _raise(
             "number": number,
             "customer": code,
             "rate": report["rate"],
-            "as_of": day,
+            "as_of": report["as_of"],
+            "issued_on": day,
             "invoices": [row["number"] for row in rows],
             "interest_cents": net,
         },
@@ -246,7 +261,7 @@ def _plan(
             f"the interest due from {code} at {day} rounds to nothing",
             field="customer",
         )
-    vat = apply_basis_points(net, int(customer["vat_bp"]))
+    vat = 0
     total = net + vat
     _require_credit(customer, total, conn)
     return {"lines": lines, "net": net, "vat": vat, "total": total}

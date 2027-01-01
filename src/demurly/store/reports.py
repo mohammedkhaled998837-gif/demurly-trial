@@ -89,7 +89,7 @@ _OPEN_INVOICES = fragments.compose(
     """ AS written_off_cents
     FROM invoices v
     JOIN customers c ON c.id = v.customer_id
-    WHERE v.status <> 'void' AND v.issued_on <= :as_of
+    WHERE (v.status <> 'void' OR v.voided_on > :as_of) AND v.issued_on <= :as_of
     ORDER BY v.due_on, v.number
     """,
 )
@@ -116,13 +116,13 @@ def revenue_by_month(
         conn,
         """
         SELECT substr(i.issued_on, 1, 7) AS month,
-               count(*) AS invoices,
+               sum(i.issued) AS invoices,
                sum(i.subtotal_cents) AS subtotal_cents,
                sum(i.discount_cents) AS discount_cents,
                sum(i.total_cents) AS total_cents
-        FROM invoices i
+        FROM revenue_events i
         JOIN customers cu ON cu.id = i.customer_id
-        WHERE i.status <> 'void'
+        WHERE 1=1
           AND (:customer IS NULL OR cu.code = :customer)
           AND (:start IS NULL OR i.issued_on >= :start)
           AND (:end IS NULL OR i.issued_on <= :end)
@@ -141,11 +141,11 @@ def revenue_by_customer(
         conn,
         """
         SELECT cu.code AS customer_code,
-               count(*) AS invoices,
+               sum(i.issued) AS invoices,
                sum(i.total_cents) AS total_cents
-        FROM invoices i
+        FROM revenue_events i
         JOIN customers cu ON cu.id = i.customer_id
-        WHERE i.status <> 'void'
+        WHERE 1=1
           AND (:start IS NULL OR i.issued_on >= :start)
           AND (:end IS NULL OR i.issued_on <= :end)
         GROUP BY cu.code
@@ -168,13 +168,11 @@ def revenue_by_kind(
         """
         SELECT p.charge_kind AS charge_kind,
                count(DISTINCT i.id) AS invoices,
-               sum(l.amount_cents) AS amount_cents
-        FROM invoice_lines l
-        JOIN invoices i ON i.id = l.invoice_id
-        JOIN charge_periods p ON p.id = l.period_id
+               sum(i.amount_cents) AS amount_cents
+        FROM line_events i
+        JOIN charge_periods p ON p.id = i.period_id
         JOIN customers cu ON cu.id = i.customer_id
-        WHERE i.status <> 'void'
-          AND l.period_id IS NOT NULL
+        WHERE i.period_id IS NOT NULL
           AND (:customer IS NULL OR cu.code = :customer)
           AND (:start IS NULL OR i.issued_on >= :start)
           AND (:end IS NULL OR i.issued_on <= :end)

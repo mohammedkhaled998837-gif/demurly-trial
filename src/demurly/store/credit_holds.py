@@ -54,16 +54,20 @@ def get_hold(conn: sqlite3.Connection, hold_id: int) -> dict[str, Any]:
     )
 
 
-def open_hold(conn: sqlite3.Connection, customer_id: int) -> dict[str, Any] | None:
+def open_hold(
+    conn: sqlite3.Connection, customer_id: int, *, as_of: str | None = None
+) -> dict[str, Any] | None:
     """The standing hold on a customer, if there is one."""
     rows = fetch_all(
         conn,
         """
         SELECT h.* FROM credit_holds h
-        WHERE h.customer_id = :customer_id AND h.released_on IS NULL
+        WHERE h.customer_id = :customer_id
+        AND (:day IS NULL OR h.placed_on<=:day)
+        AND (h.released_on IS NULL OR h.released_on>:day)
         ORDER BY h.placed_on DESC, h.id DESC
         """,
-        {"customer_id": customer_id},
+        {"customer_id": customer_id, "day": as_of},
     )
     return rows[0] if rows else None
 

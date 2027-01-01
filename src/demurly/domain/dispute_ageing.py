@@ -14,7 +14,9 @@ from demurly.store.db import Database
 BANDS = ((0, 7, "0-7"), (8, 30, "8-30"), (31, 60, "31-60"), (61, None, "60+"))
 
 
-def open_dispute_ageing(db: Database, *, as_of: str) -> dict[str, Any]:
+def open_dispute_ageing(
+    db: Database, *, as_of: str, customer_code: str | None = None
+) -> dict[str, Any]:
     """The open arguments by the days they have stood, with the money at stake.
 
     A dispute open for a week is a question somebody is answering; the same one open
@@ -25,6 +27,8 @@ def open_dispute_ageing(db: Database, *, as_of: str) -> dict[str, Any]:
     rows = disputes_store.list_disputes(db.connection, status=DisputeStatus.OPEN)
     open_rows: list[dict[str, Any]] = []
     for row in rows:
+        if customer_code and row["customer_code"] != customer_code.strip().upper():
+            continue
         opened = parse_date(str(row["opened_on"]), field="opened_on")
         days = days_between(opened, day)
         if days < 0:

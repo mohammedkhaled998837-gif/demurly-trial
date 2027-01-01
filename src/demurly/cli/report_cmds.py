@@ -276,6 +276,10 @@ def report_monthly(runtime: Runtime, month: str, compare: bool) -> None:
         f"\noverdue\t{payload['overdue']['invoices']}\t{payload['overdue']['outstanding']}"
         f"\nvat_output\t{payload['vat_output']}"
     )
+    if payload["movements"]:
+        text += "\n" + table(
+            payload["movements"], ["day", "customer", "event", "invoice", "amount", "vat"]
+        )
     if compare:
         change = payload["change"]
         text += (
@@ -309,7 +313,7 @@ def statement(
     payload = customer_statement(
         runtime.open(),
         customer_code=customer_code,
-        as_of=as_of or reporting.today().isoformat(),
+        as_of=as_of or end_on or reporting.today().isoformat(),
         start_on=start_on,
         end_on=end_on,
     )
@@ -317,6 +321,8 @@ def statement(
         payload["invoices"],
         ["number", "issued_on", "due_on", "net", "vat", "total", "paid", "outstanding"],
     )
+    if payload["window"]:
+        text += "\n" + table(payload["movements"], ["day", "event", "invoice", "amount", "vat"])
     text += f"\noutstanding\t{format_cents(payload['outstanding_cents'])}"
     text += f"\ncredit_held\t{payload['credit']}"
     text += f"\ndisputed\t{payload['disputed_periods']}\t{payload['disputed']}"

@@ -9,6 +9,7 @@ from demurly.domain.dates import format_date, parse_date
 from demurly.domain.money import cents_of, format_cents
 from demurly.specs.errors import DemurlyError, ErrorCode
 from demurly.store.db import Database
+from demurly.store.money_days import CASH, LOSSES, SALES, movements
 
 
 def collections(
@@ -26,9 +27,23 @@ def collections(
     day = parse_date(as_of, field="as_of")
     wanted = None if customer_code is None else customer_code.strip().upper()
     windows = _months_back(day, months)
-    billed = _by_month(db, which="billed", windows=windows, wanted=wanted)
-    collected = _by_month(db, which="collected", windows=windows, wanted=wanted)
-    written = _by_month(db, which="written_off", windows=windows, wanted=wanted)
+    billed: dict[str, int] = {}
+    collected: dict[str, int] = {}
+    written: dict[str, int] = {}
+    accounts: dict[str, dict[str, int]] = {}
+    for item in movements(
+        db.connection, start=windows[0][1].isoformat(), end=as_of, customer=wanted
+    ):
+        month = item["day"][:7]
+        if item["event"] in LOSSES:
+            written[month] = written.get(month, 0) - item["cents"]
+        if item["event"] not in SALES | CASH:
+            continue
+        sale = item["event"] in SALES
+        group = billed if sale else collected
+        group[month] = group.get(month, 0) + item["cents"]
+        account = accounts.setdefault(item["customer"], {"billed_cents": 0, "collected_cents": 0})
+        account["billed_cents" if sale else "collected_cents"] += item["cents"]
     promises = _promises_by_month(db, wanted=wanted)
     rows: list[dict[str, Any]] = []
     for month, start, end in windows:
@@ -52,7 +67,7 @@ def collections(
                 else round(collected_cents * 100 / billed_cents, 1),
             }
         )
-    by_customer = _by_customer(db, windows=windows, wanted=wanted)
+    by_customer = _by_customer(accounts)
     total_billed = sum(int(row["billed_cents"]) for row in rows)
     total_collected = sum(int(row["collected_cents"]) for row in rows)
     return {
@@ -89,99 +104,14 @@ def _months_back(day: date, months: int) -> list[tuple[str, date, date]]:
     return windows
 
 
-_BILLED_SQL = """
-    SELECT substr(i.issued_on, 1, 7) AS month, sum(i.total_cents) AS amount_cents
-    FROM invoices i
-    JOIN customers cu ON cu.id = i.customer_id
-    WHERE i.issued_on BETWEEN :start AND :end
-      AND i.status <> 'void'
-      AND (:customer IS NULL OR cu.code = :customer)
-    GROUP BY month
-    """
-
-_COLLECTED_SQL = """
-    SELECT substr(p.received_on, 1, 7) AS month, sum(p.amount_cents) AS amount_cents
-    FROM payments p
-    JOIN customers cu ON cu.id = p.customer_id
-    WHERE p.received_on BETWEEN :start AND :end
-      AND NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = p.id)
-      AND (:customer IS NULL OR cu.code = :customer)
-    GROUP BY month
-    """
-
-_WRITTEN_OFF_SQL = """
-    SELECT substr(w.written_on, 1, 7) AS month, sum(w.amount_cents) AS amount_cents
-    FROM write_offs w
-    JOIN invoices v ON v.id = w.invoice_id
-    JOIN customers cu ON cu.id = v.customer_id
-    WHERE w.written_on BETWEEN :start AND :end
-      AND w.reversed_on IS NULL
-      AND (:customer IS NULL OR cu.code = :customer)
-    GROUP BY month
-    """
-
-_QUERIES = {
-    "billed": _BILLED_SQL,
-    "collected": _COLLECTED_SQL,
-    "written_off": _WRITTEN_OFF_SQL,
-}
-
-
-def _by_month(
-    db: Database,
-    *,
-    which: str,
-    windows: list[tuple[str, date, date]],
-    wanted: str | None,
-) -> dict[str, int]:
-    """Sum one money column per month, honouring the customer filter and reversals."""
-    start = min(window[1] for window in windows)
-    end = max(window[2] for window in windows)
-    rows = db.connection.execute(
-        _QUERIES[which],
-        {"start": start.isoformat(), "end": end.isoformat(), "customer": wanted},
-    ).fetchall()
-    return {str(row["month"]): int(row["amount_cents"] or 0) for row in rows}
-
-
-_PER_CUSTOMER_SQL = """
-    SELECT cu.code AS customer_code,
-           sum(CASE WHEN src = 'billed' THEN amount_cents ELSE 0 END) AS billed_cents,
-           sum(CASE WHEN src = 'collected' THEN amount_cents ELSE 0 END) AS collected_cents
-    FROM (
-        SELECT i.customer_id AS customer_id, i.total_cents AS amount_cents, 'billed' AS src
-        FROM invoices i
-        WHERE i.issued_on BETWEEN :start AND :end AND i.status <> 'void'
-        UNION ALL
-        SELECT p.customer_id, p.amount_cents, 'collected'
-        FROM payments p
-        WHERE p.received_on BETWEEN :start AND :end
-          AND NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = p.id)
-    ) rows
-    JOIN customers cu ON cu.id = rows.customer_id
-    WHERE (:customer IS NULL OR cu.code = :customer)
-    GROUP BY cu.code
-    ORDER BY billed_cents DESC
-    """
-
-
-def _by_customer(
-    db: Database, *, windows: list[tuple[str, date, date]], wanted: str | None
-) -> list[dict[str, Any]]:
-    """Billed against collected for each customer over the whole window."""
-    start = min(window[1] for window in windows)
-    end = max(window[2] for window in windows)
-    rows = db.connection.execute(
-        _PER_CUSTOMER_SQL,
-        {"start": start.isoformat(), "end": end.isoformat(), "customer": wanted},
-    ).fetchall()
+def _by_customer(accounts: dict[str, dict[str, int]]) -> list[dict[str, Any]]:
     out = []
-    for row in rows:
+    for code, row in sorted(accounts.items(), key=lambda pair: -pair[1]["billed_cents"]):
         billed = int(row["billed_cents"] or 0)
         collected = int(row["collected_cents"] or 0)
         out.append(
             {
-                "customer": row["customer_code"],
+                "customer": code,
                 "billed": format_cents(billed),
                 "collected": format_cents(collected),
                 "collection_pct": None if billed == 0 else round(collected * 100 / billed, 1),

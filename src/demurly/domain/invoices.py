@@ -50,7 +50,7 @@ class InvoiceOutcome:
 
 
 def _hold_or_allowed(
-    conn: Any, customer: dict[str, Any], *, actor: str, allow: bool, reason: str
+    conn: Any, customer: dict[str, Any], *, actor: str, allow: bool, reason: str, as_of: str | None
 ) -> None:
     """A customer stopped by hand takes no new invoice, unless the desk says why.
 
@@ -60,14 +60,15 @@ def _hold_or_allowed(
     """
     from demurly.store import credit_holds as holds_store
 
-    standing = holds_store.open_hold(conn, int(customer["id"]))
+    standing = holds_store.open_hold(conn, int(customer["id"]), as_of=as_of)
     if standing is None:
         return
     if not allow:
         raise DemurlyError(
             ErrorCode.INVOICE_STATE,
             f"{customer['code']} is on credit hold since {standing['placed_on']}: "
-            f"{standing['reason']}",
+            f"{standing['reason']}. For an authorised exception use invoice create "
+            "--allow-held --hold-reason REASON. For a gate date use move list then move correct.",
             field="customer",
         )
     why = reason.strip()
@@ -99,6 +100,7 @@ def create_invoice(
     time_bar_reason: str = "",
     allow_held: bool = False,
     hold_reason: str = "",
+    billing_run: bool = False,
 ) -> InvoiceOutcome:
     """Bill the closed periods of a customer, all of them or a chosen set.
 
@@ -112,12 +114,34 @@ def create_invoice(
         customer = organisation.get_customer(conn, customer_code)
         day = format_date(parse_date(issued_on, field="issued_on"))
         priced, billable, subtotal, discount, vat, total = _price_everything(
-            conn, customer, period_ids=period_ids
+            conn, customer, period_ids=period_ids, through=day if billing_run else None
         )
+        # Only the same billed clock identifies a replacement. Other work can
+        # genuinely share its date, amount or customer.
+        for line in billable:
+            prior = conn.execute(
+                """SELECT max(v.voided_on) FROM archived_lines l
+                JOIN invoices v ON v.id=l.invoice_id
+                JOIN charge_periods old ON old.id=l.period_id
+                JOIN charge_periods p ON p.id=? AND old.container_id=p.container_id
+                    AND old.booking_id=p.booking_id AND old.charge_kind=p.charge_kind""",
+                (line["period_id"],),
+            ).fetchone()[0]
+            if prior and day < prior:
+                from demurly.store.db import utc_now
+
+                day = utc_now()[:10]
         barred = _barred_or_accepted(
             conn, customer, billable, day, accept=accept_time_barred, reason=time_bar_reason
         )
-        _hold_or_allowed(conn, customer, actor=actor, allow=allow_held, reason=hold_reason)
+        _hold_or_allowed(
+            conn,
+            customer,
+            actor=actor,
+            allow=allow_held,
+            reason=hold_reason,
+            as_of=day if billing_run else None,
+        )
         _require_credit(customer, total, conn)
         invoice_number = number or next_invoice_number(conn, day)
         due_on = format_date(
@@ -273,6 +297,18 @@ def void_invoice(db: Database, *, actor: str, number: str, reason: str) -> dict[
                 f"invoice {invoice['number']} is already void",
                 field="number",
             )
+        if (
+            invoice["corrects"]
+            or conn.execute(
+                "SELECT 1 FROM bill_changes WHERE invoice_id=? AND subtotal_change!=0",
+                (invoice["id"],),
+            ).fetchone()
+        ):
+            raise DemurlyError(
+                ErrorCode.INVOICE_STATE,
+                "Linked corrections exist. Use move list then move correct --id ID "
+                "--on DAY --actor CLERK --reason REASON.",
+            )
         paid = invoice_balances.paid_cents(conn, int(invoice["id"]))
         credited = receipts.credited_cents(conn, int(invoice["id"]))
         written = receipts.written_off_cents(conn, int(invoice["id"]))
@@ -286,16 +322,36 @@ def void_invoice(db: Database, *, actor: str, number: str, reason: str) -> dict[
             if amount > 0
         ]
         if attached:
+            from demurly.domain.corrections import adjustment_steps
+            from demurly.store.db import utc_now
+
+            actions = adjustment_steps(conn, invoice["id"], invoice["number"], utc_now()[:10])
+            for row in conn.execute(
+                """SELECT DISTINCT payment_id FROM payment_allocations
+                WHERE invoice_id=? AND payment_id NOT IN
+                (SELECT payment_id FROM payment_reversals)""",
+                (invoice["id"],),
+            ):
+                actions += (
+                    f" payment unapply --id {row[0]} --invoice {invoice['number']} "
+                    "--actor CLERK --reason REASON."
+                )
             raise DemurlyError(
                 ErrorCode.INVOICE_STATE,
                 f"invoice {invoice['number']} carries {' and '.join(attached)}; "
-                "reverse them before voiding it",
+                f"reverse them before voiding it. {actions} "
+                "For a date error use move list then move correct.",
                 field="number",
             )
         justification = require_text(reason, field="reason", limit=500)
         for line in billing.lines_for_invoice(conn, int(invoice["id"])):
             if line["period_id"] is not None:
                 periods.set_period_status(conn, int(line["period_id"]), PeriodStatus.CLOSED)
+        from demurly.store.db import now
+
+        conn.execute(
+            "UPDATE invoices SET voided_on=? WHERE id=?", (now().date().isoformat(), invoice["id"])
+        )
         billing.delete_lines(conn, int(invoice["id"]))
         billing.set_invoice_status(conn, int(invoice["id"]), InvoiceStatus.VOID)
         audit.record(

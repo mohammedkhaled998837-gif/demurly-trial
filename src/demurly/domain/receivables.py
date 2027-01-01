@@ -323,7 +323,7 @@ def unbilled(
                 "unbilled": format_cents(int(row["unbilled_cents"] or 0)),
                 "invoiced": format_cents(int(row["invoiced_cents"] or 0)),
             }
-            for row in operations_reports.unbilled_by_kind(db.connection)
+            for row in operations_reports.unbilled_by_kind(db.connection, wanted)
         ],
         "by_segment": _unbilled_by_segment(
             db, rows=rows, wanted=wanted, min_amount_cents=min_amount_cents

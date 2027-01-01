@@ -16,7 +16,9 @@ from demurly.store import organisation
 from demurly.store.db import Database
 
 
-def terms_drift(db: Database, *, segment: str | None = None) -> dict[str, Any]:
+def terms_drift(
+    db: Database, *, segment: str | None = None, customer_code: str | None = None
+) -> dict[str, Any]:
     """Every customer whose terms, limit or claim window differ from its policy.
 
     A customer in a segment with no policy is left out rather than reported as
@@ -27,6 +29,8 @@ def terms_drift(db: Database, *, segment: str | None = None) -> dict[str, Any]:
     policies = {str(row["segment"]): row for row in segment_policies(db)["policies"]}
     rows: list[dict[str, Any]] = []
     for customer in organisation.list_customers(db.connection, active_only=False):
+        if customer_code and customer["code"] != customer_code.strip().upper():
+            continue
         label = str(customer["segment"] or "")
         if not label or (wanted is not None and label != wanted):
             continue

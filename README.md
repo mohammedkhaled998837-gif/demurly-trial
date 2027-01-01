@@ -68,10 +68,11 @@ carrier charges by hand today.
 
 ## Quickstart
 
+With Demurly installed, start with an empty directory.
+
 ```bash
-pip install -e .
 demurly --db desk.db init
-demurly --db desk.db location add --code EGALY --name Alexandria --kind port --country EG --actor setup
+demurly --db desk.db location add --code NLRTM --name Rotterdam --kind port --country NL --actor setup
 demurly --db desk.db carrier add --code MAEU --name "Maersk Line" --actor setup
 demurly --db desk.db customer add --code ACME --name "Acme Trading" --terms 30 --actor setup
 demurly --db desk.db type add --code 40HC --name "40ft high cube" --teu 2 --actor setup
@@ -83,16 +84,31 @@ demurly --db desk.db tariff add --carrier MAEU --type 40HC --kind demurrage \
   --tiers '[{"from_day":1,"to_day":5,"per_day_cents":1500},{"from_day":6,"to_day":10,"per_day_cents":3000},{"from_day":11,"per_day_cents":4500}]' \
   --actor setup
 demurly --db desk.db move record --container CSQU3054383 --booking BKG-1 \
-  --kind discharge --location EGALY --on 2026-01-05 --actor gate
+  --kind discharge --location NLRTM --on 2026-01-05 --actor gate
 demurly --db desk.db move record --container CSQU3054383 --booking BKG-1 \
-  --kind gate_out --location EGALY --on 2026-01-12 --actor gate
+  --kind gate_out --location NLRTM --on 2026-01-12 --actor gate
 demurly --db desk.db clock compute --container CSQU3054383 --booking BKG-1 --kind demurrage --actor desk
 demurly --db desk.db invoice create --customer ACME --issued 2026-01-24 --actor billing
+demurly --db desk.db move list --container CSQU3054383
+demurly --db desk.db move correct --container CSQU3054383 --booking BKG-1 \
+  --kind gate_out --on 2026-01-14 --reason "Gate ticket checked" --actor supervisor
+demurly --db desk.db move list --container CSQU3054383
+demurly --db desk.db invoice list
 ```
 
 Seven days elapsed against five free days leaves two billable days at 15.00,
 so the period prices at 30.00 and the invoice follows the customer's 30-day
-terms.
+terms. The gate ticket then shows 14 January. Nine elapsed days leave four
+billable days at 15.00, or 60.00. The original 30.00 invoice stays on file.
+A separate invoice asks for the extra 30.00 on the correction day. Gate-out
+also starts detention. Its clock appears in the result even before it has
+been computed.
+
+Use `move list` to see the first entry and each correction. To correct it
+again, use the same command with the verified date and reason. A reduction
+creates a credit and puts any excess paid back on the receipt. Use
+`payment show --id 1` to check receipt 1. Unbilled periods are repriced in
+place, with any existing goodwill and dispute awards deducted in cents.
 
 ## The rules that matter
 
@@ -109,17 +125,34 @@ terms.
   (`DEMU-1001` … `DEMU-2015`); `demurly doctor --codes` prints the catalogue.
 - **A receipt is never deleted.** Money that arrived and bounced is two facts:
   `payment reverse` records the return, releases the invoices the receipt had
-  settled, and every ageing, overdue and statement figure stops counting it.
+  settled, and changes ageing, overdue and statement figures from the return day.
 - **A credit note settles without erasing.** `invoice credit` reduces what an
   invoice owes and cannot exceed the balance still open; the invoice itself and
   its lines stay as they were.
 - **A document that was wrong is withdrawn, not deleted.** `invoice
   reverse-credit` and `invoice reverse-write-off` record the day and the reason
-  and stop the document counting, so the balance, the status, the VAT return and
-  the write-off report move back together.
-- **Voiding says the invoice never was.** `invoice void` refuses while a payment,
-  a credit note or a write-off still hangs off the invoice, and names what is
-  there: withdraw those first, then void.
+  and restore the balance on that day. A reversed credit restores its VAT on
+  the same day. Writing off debt leaves output VAT alone.
+- **Voiding says the invoice never was due.** The original invoice and VAT
+  stay in their issue month. `invoice void` posts the opposite amounts today
+  and lists any payments, credits and write-offs blocking it. A replacement
+  for that clock dated before the void posts today. Use `move correct` for
+  a wrong day, including on a paid bill.
+- **The date belongs to the event.** A real receipt entered late belongs to
+  its receipt day. Applying a deposit later changes the balance on the day
+  it is applied. A correction uses the original terms and posts today.
+  Interest has no VAT. Use `report monthly --month 2026-01` to see the
+  separate movements, then `report vat --from 2026-01-01 --to 2026-01-31`
+  to check the tax.
+- **A clock keeps the price of the day it started.** `tariff revise` counts for
+  clocks that start today or later, or from the day given with `--from`, which
+  may lie ahead. To put a wrongly typed price right for older clocks, give the
+  earlier day.
+- **A move on the wrong booking is refused** with the booking the box is on.
+  `move remove` takes back the newest move of a box when it was typed by mistake.
+- **An old ledger upgrades on opening.** Back up the file first. To upgrade
+  explicitly, run `demurly --db desk.db upgrade`. Check stderr for missing
+  evidence. Keep the old backup if an earlier revision overwrote a tariff.
 
 ## Documentation
 

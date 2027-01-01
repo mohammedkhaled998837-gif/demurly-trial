@@ -13,6 +13,7 @@ or environment. Refusals print `error DEMU-XXXX: detail` on stderr, or
 | Command | What it does |
 | --- | --- |
 | `init` | Create a new ledger at `--db`. Refuses an existing file. |
+| `upgrade` | Apply outstanding migrations to the ledger at `--db`. Opening an older ledger also upgrades it and prints the command. Missing historical dates are reported on stderr. |
 | `health` | — supervisor healthcheck, exit 1 when degraded |
 | `doctor` | Run the structural checks; exits 1 when any fails. |
 | `doctor --codes` | Print the refusal catalogue. |
@@ -57,20 +58,34 @@ or environment. Refusals print `error DEMU-XXXX: detail` on stderr, or
 | Command | Options |
 | --- | --- |
 | `move record` | `--container --booking --kind discharge\|gate_out\|gate_in\|empty_return --location --on --actor [--note]` |
+| `move correct` | `--id N --on DATE --reason TEXT --actor WHO` or replace `--id N` with `--container NUMBER --booking CODE --kind KIND` |
+| `move remove` | `--id N --reason TEXT --actor WHO` — take back a container's newest move, typed on the wrong box or booking |
 | `move list` | `[--container] [--booking] [--limit N]` |
 
 A move must fit the container's current state and may not be dated before the
-previous move on the same booking.
+previous move of the same container. It goes on the booking the container was
+discharged on. A returned container starts again with a discharge on a new booking.
+Use `move list` for the original clerk, day and subsequent changes. Corrections cannot cross another move.
+Discharge affects demurrage, empty return affects detention and gate-out
+affects both. Gate-in has no price boundary. Open disputes need a decision first.
+
+A correction recalculates existing periods with their saved price and preserves
+the amounts waived and dispute decisions. For a billed period it posts only
+the difference today at the bill's discount and VAT, even after payment, a
+hold or closure. An increase creates a supplementary invoice. A decrease
+creates credit notes and releases excess payments to held credit. Use
+`payment apply` to allocate that money. Correct the move again to amend a
+correction. Use `clock compute` for a clock that has never been priced.
 
 ## Tariffs and clocks
 
 | Command | Options |
 | --- | --- |
 | `tariff add` | `--carrier --type --kind demurrage\|detention --free-days N --basis calendar\|working (--tiers JSON \| --tiers-file PATH) --actor` |
-| `tariff revise` | same options; replaces the terms of the existing tariff |
-| `tariff negotiate` | `--customer --type --kind --free-days --basis (--tiers \| --tiers-file) --actor` |
-| `tariff renegotiate` | same options; replaces the negotiated terms |
-| `tariff retire` | `--customer --type --kind --actor` |
+| `tariff revise` | same options and `[--from DATE]`; new terms for the clocks that start on that day or later, today if left out |
+| `tariff negotiate` | `--customer --type --kind --free-days --basis (--tiers \| --tiers-file) [--from DATE] --actor` — every unbilled clock, or only those that start on that day or later |
+| `tariff renegotiate` | same options; new terms for the clocks that start from `--from`, today if left out |
+| `tariff retire` | `--customer --type --kind [--from DATE] --actor` — the published terms count again from that day, today if left out |
 | `tariff negotiated` | `[--all]` |
 | `tariff list` | `[--all]` |
 | `clock preview` | `--container --booking --kind` (prices without writing) |
@@ -81,7 +96,7 @@ previous move on the same booking.
 | `clock stop` | `--container --booking --kind --from --to --reason --actor` |
 | `clock stops` | `--container --booking --kind` |
 | `clock waive` | `--id PERIOD --on DATE --amount --reason --actor` — goodwill before invoicing |
-| `clock reprice` | `--id PERIOD --actor` — recompute an uninvoiced, undisputed period |
+| `clock reprice` | `--id PERIOD --actor` — recompute an uninvoiced, undisputed period on the terms of the day its clock started |
 | `clock open` | containers whose clock is still running |
 | `clock void` | `--period ID --reason --actor` |
 
@@ -153,12 +168,48 @@ Tiers must start at day 1 and stay contiguous; only the last may be open-ended.
 | `promise chases` | `[--id N] [--customer CODE] [--since DATE] [--as-of DATE]` — the chase log, newest first |
 | `promise follow-ups` | `[--customer CODE] [--as-of DATE] [--include-future]` — the chase follow-ups that have come due, soonest first |
 | `promise break` | `--id N --on DATE --reason TEXT --actor` |
-| `payment record` | `--customer --received DATE --amount AMOUNT --method bank_transfer\|card\|cash\|credit --reference TEXT [--invoice NUMBER] --actor` |
+| `payment record` | `--customer --received DATE --amount AMOUNT --method bank_transfer\|card\|cash\|credit --reference TEXT [--invoice NUMBER] [--allow-credit] --actor` |
 | `payment reverse` | `--id --reversed-on --reason --actor` |
 | `payment show` | `--id PAYMENT` — the receipt with its allocations, what is left, and any reversal |
 | `payment list` | `[--customer CODE] [--unapplied] [--reversed] [--min-amount AMOUNT]` |
 
 ## Reports
+
+Dates are inclusive UTC calendar days. A reversed `--from` / `--to` range is
+an error. A receipt, allocation, release, credit, write-off, reversal, cheque
+outcome, waiver or settlement belongs to its own day. Actual events cannot
+be future dated. Promises, due dates, plans and previews can be in the future.
+`invoice void`, `payment apply` and `payment unapply` post today. A replacement
+for a voided charge cannot move the replacement into the original month.
+`invoice run` checks holds on the issue date and takes only periods that have ended. Interest invoices carry zero VAT. A replacement posts on its own day
+and keeps the original accrual cutoff. Repeating that interest run is refused.
+`report unbilled` and `report unbilled-age` deduct goodwill and dispute awards
+before showing the amount ready to invoice.
+
+`statement`, `report statements`, dated reports and their exports use the
+specified cutoff. A statement window also shows the dated movements.
+For `export statement` with a window, the extra CSV columns `event`,
+`event_on`, `movement` and `movement_vat` cover activity outside the invoice
+rows, including credits on earlier bills. `export pack` has a movements
+section. A dispute is counted at opening and its waiver at decision.
+`report monthly` and `export pack` use month-end balances. `report revenue`,
+`report vat` and `export vat` include signed voids and credits on their posting
+days. A write-off changes the balance without reversing output tax.
+`report collections` and `report payment-methods` count cash received and
+returned. `report roll-forward` uses the amount applied to invoices.
+`report cheque-flow` counts receipts and outcomes in their separate months,
+with paper still held carried forward. `report cheque-status-mix` shows the
+receipt month's closing status. A return keeps its reason and original
+due date even after a redeposit. A reversed receipt reopens the instalments
+it settled. Use `plan show --plan N --as-of DATE` to check a previous day.
+
+A receipt reference is unique per customer while it stands. A replacement
+can reuse it from the return day. A receipt predating a bill is held through
+the day before issue. `clock show` uses the terms stored at computation.
+`report invoice-terms-mix` and `report terms-mismatch` use the terms at issue.
+A linked correction is amended through `move correct`. Ordinary credit notes
+and write-offs still use their respective reversal commands.
+
 
 | Command | Options |
 | --- | --- |
@@ -186,7 +237,7 @@ Tiers must start at day 1 and stay contiguous; only the last may be open-ended.
 | `report carrier-scorecard` | `[--since DATE]` — per carrier: bookings, billable days, what was billed, free days granted, disputes and what they gave back |
 | `report limit-history` | `[--customer CODE] [--limit N] [--by-month]` — every recorded credit-limit change, with who made it and why |
 | `report dispute-outcomes` | `[--since DATE] [--customer CODE] [--by-actor] [--by-carrier] [--by-month]` — decided disputes by outcome, the money at stake, what was waived and the average days to decide |
-| `report payment-methods` | `[--as-of DATE] [--months N] [--customer CODE] [--by-customer] [--by-segment]` — how the money arrived each month, per method and its share, reversed receipts left out |
+| `report payment-methods` | `[--as-of DATE] [--months N] [--customer CODE] [--by-customer] [--by-segment]` — how the money arrived each month, per method and its share, returns subtracted on the return day |
 | `report free-day-drift` | `[--since DATE] [--min-days N] [--by-customer] [--by-month] [--by-recorder]` — free days granted past the tariff, by carrier and by reason, with what the days would have earned |
 | `report cheque-flow` | `[--since DATE] [--by-bank] [--by-customer] [--customer CODE]` — the drawer month by month: paper taken, cleared, bounced, still held and the average clearing days |
 | `report promise-extensions` | `[--min-extensions N] [--by-month]` — promises that moved, how often, who moved them and how each one ended |
@@ -214,7 +265,7 @@ Tiers must start at day 1 and stay contiguous; only the last may be open-ended.
 | `report duplicate-promises` | — invoices carrying more than one promise that is still standing, with who took each |
 | `report write-off-recovery` | — credit notes and receipts landing on a bill that was already written off |
 | `report turn-drift` | `[--as-of DATE] [--days N]` — turn days per carrier this window against the one before it |
-| `report terms-mismatch` | — invoices whose due day is not the issue day plus the terms on the account |
+| `report terms-mismatch` | — invoices whose due day is not the issue day plus the terms saved on that bill |
 | `report stale-tariffs` | `[--as-of DATE] [--days N]` — active tariffs untouched for longer than the given age |
 | `report promise-coverage` | `[--as-of DATE] [--days N]` — promises coming due with no chase booked against them |
 | `report promise-band-mix` | — broken promises by how long the customer had asked for, and by month |
@@ -252,7 +303,7 @@ Tiers must start at day 1 and stay contiguous; only the last may be open-ended.
 | `report cheques` | `[--as-of DATE] [--customer CODE] [--status STATE] [--due-within N] [--by-bank] [--maturity] [--by-customer]` — the drawer: held, due this week, overdue and bounced |
 | `report plans-lost` | `[--since DATE] [--top N] [--by-customer] [--by-actor]` — the plans that were cancelled, by reason and by month, with what went unpaid |
 | `report instalments` | `[--as-of DATE] [--customer CODE] [--all] [--slipped] [--by-customer] [--due-within N] [--by-segment]` — the plans in force: what is due next, what is paid, what slipped |
-| `report terms-drift` | `[--segment LABEL]` — customers whose terms, limit or claim window differ from the trade's policy |
+| `report terms-drift` | `[--segment LABEL] [--customer CODE]` — customers whose terms, limit or claim window differ from the trade's policy |
 | `report shortfalls` | `[--as-of DATE] [--customer CODE] [--min-amount AMOUNT] [--min-days N] [--by-segment]` — invoices the money did not finish paying, biggest gap first |
 | `report segments` | `[--as-of DATE] [--days N] [--min-accounts N]` — what each segment owes, how late it is, how fast it pays and how much of it is stopped |
 | `report unbilled` | `[--customer CODE] [--min-amount AMOUNT] [--by-segment] [--by-kind]` |

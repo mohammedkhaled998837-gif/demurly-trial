@@ -16,7 +16,7 @@ from demurly.domain.cheque_views import (
     held_by_customer,
     maturity_bands,
 )
-from demurly.domain.dates import days_between, format_date, parse_date
+from demurly.domain.dates import days_between, event_date, format_date, parse_date
 from demurly.domain.identifiers import require_text
 from demurly.domain.money import format_cents, parse_cents
 from demurly.domain.payments import record_payment
@@ -51,7 +51,7 @@ def register_cheque(
     cents = parse_cents(amount, field="amount")
     if cents <= 0:
         raise DemurlyError(ErrorCode.INVALID_VALUE, "a cheque must be positive", field="amount")
-    received = parse_date(received_on, field="received_on")
+    received = event_date(received_on, field="received_on")
     due = parse_date(due_on, field="due_on")
     if days_between(received, due) < 0:
         raise DemurlyError(
@@ -112,7 +112,7 @@ def clear_cheque(
     says the full sum arrived is a register that loses the difference.
     """
     taker = require_text(actor, field="actor")
-    day = format_date(parse_date(cleared_on, field="cleared_on"))
+    day = format_date(event_date(cleared_on, field="cleared_on"))
     with db.transaction() as conn:
         cheque = cheques_store.get_cheque(conn, cheque_id)
         _require_held(cheque)
@@ -164,7 +164,7 @@ def bounce_cheque(
 ) -> dict[str, Any]:
     """A cheque that came back leaves the drawer and takes the credit with it."""
     taker = require_text(actor, field="actor")
-    day = format_date(parse_date(bounced_on, field="bounced_on"))
+    day = format_date(event_date(bounced_on, field="bounced_on"))
     with db.transaction() as conn:
         cheque = cheques_store.get_cheque(conn, cheque_id)
         _require_held(cheque)
@@ -181,7 +181,7 @@ def bounce_cheque(
             action="cheque.bounced",
             entity="customer",
             entity_id=int(cheque["customer_id"]),
-            detail={"cheque": cheque_id, "reason": reason},
+            detail={"cheque": cheque_id, "reason": reason, "on": day, "due_on": cheque["due_on"]},
         )
         return cheque_view(conn, cheque_id, as_of=day)
 
@@ -205,7 +205,7 @@ def redeposit_cheque(
     taker = require_text(actor, field="actor")
     day = format_date(parse_date(due_on, field="due_on"))
     today = (
-        format_date(parse_date(redeposited_on, field="redeposited_on")) if redeposited_on else None
+        format_date(event_date(redeposited_on, field="redeposited_on")) if redeposited_on else None
     )
     with db.transaction() as conn:
         cheque = cheques_store.get_cheque(conn, cheque_id)
@@ -228,9 +228,22 @@ def redeposit_cheque(
                 "a cheque cannot be presented again before it came back",
                 field="due_on",
             )
-        note = f"presented again on {today or day}"
+        if today and today < cheque["settled_on"]:
+            raise DemurlyError(
+                ErrorCode.INVALID_DATE,
+                f"Use cheque redeposit --on {cheque['settled_on']} or later.",
+                field="on",
+            )
+        from demurly.store.db import utc_now
+
+        presentation = today or utc_now()[:10]
+        note = f"presented again on {presentation}"
         if reason:
             note += f": {require_text(reason, field='reason', limit=500)}"
+        conn.execute(
+            "INSERT INTO cheque_history SELECT *,? FROM cheques WHERE id=?",
+            (presentation, cheque_id),
+        )
         cheques_store.redeposit(conn, cheque_id=cheque_id, due_on=day, note=note)
         audit.record(
             conn,
@@ -238,9 +251,9 @@ def redeposit_cheque(
             action="cheque.redeposited",
             entity="customer",
             entity_id=int(cheque["customer_id"]),
-            detail={"cheque": cheque_id, "due_on": day},
+            detail={"cheque": cheque_id, "due_on": day, "redeposited_on": presentation},
         )
-        return cheque_view(conn, cheque_id, as_of=today or day)
+        return cheque_view(conn, cheque_id, as_of=presentation)
 
 
 def cancel_cheque(
@@ -248,7 +261,7 @@ def cancel_cheque(
 ) -> dict[str, Any]:
     """A cheque handed back to the customer, or one that never existed."""
     taker = require_text(actor, field="actor")
-    day = format_date(parse_date(cancelled_on, field="cancelled_on"))
+    day = format_date(event_date(cancelled_on, field="cancelled_on"))
     with db.transaction() as conn:
         cheque = cheques_store.get_cheque(conn, cheque_id)
         _require_held(cheque)
@@ -265,7 +278,7 @@ def cancel_cheque(
             action="cheque.cancelled",
             entity="customer",
             entity_id=int(cheque["customer_id"]),
-            detail={"cheque": cheque_id, "reason": reason},
+            detail={"cheque": cheque_id, "reason": reason, "on": day, "due_on": cheque["due_on"]},
         )
         return cheque_view(conn, cheque_id, as_of=day)
 
@@ -314,7 +327,7 @@ def replace_cheque(
                 conn,
                 cheque_id=cheque_id,
                 status="cancelled",
-                settled_on=format_date(parse_date(received_on, field="received_on")),
+                settled_on=format_date(event_date(received_on, field="received_on")),
                 note=f"replaced by {reference}",
             )
         audit.record(

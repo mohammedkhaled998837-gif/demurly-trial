@@ -7,13 +7,16 @@ from typing import Any
 from demurly.domain.bands import band_for, roll_bands
 from demurly.domain.dates import days_between, format_date, parse_date
 from demurly.domain.money import format_cents
+from demurly.store import fragments
 from demurly.store.db import Database
 from demurly.store.query import fetch_all
 
 BANDS = ((0, 30, "0-30"), (31, 60, "31-60"), (61, 90, "61-90"), (91, None, "90+"))
 
 
-def unbilled_age(db: Database, *, as_of: str, min_amount_cents: int = 0) -> dict[str, Any]:
+def unbilled_age(
+    db: Database, *, as_of: str, min_amount_cents: int = 0, customer_code: str | None = None
+) -> dict[str, Any]:
     """The unbilled periods by the age of the wait, in the receivable ageing bands.
 
     A clock that closed last week is work the desk has not got to yet; the same one
@@ -23,11 +26,13 @@ def unbilled_age(db: Database, *, as_of: str, min_amount_cents: int = 0) -> dict
     day = parse_date(as_of, field="as_of")
     rows = fetch_all(
         db.connection,
-        """
-        SELECT p.id, p.charge_kind, p.end_on, p.amount_cents,
+        fragments.compose(
+            fragments.PERIOD_AMOUNTS,
+            """
+        SELECT p.id, p.charge_kind, p.end_on, p.billable_cents AS amount_cents,
                c.number AS container_number, b.code AS booking_code,
                cu.code AS customer_code, ca.code AS carrier_code
-        FROM charge_periods p
+        FROM period_amounts p
         JOIN containers c ON c.id = p.container_id
         JOIN bookings b ON b.id = p.booking_id
         JOIN customers cu ON cu.id = b.customer_id
@@ -35,10 +40,13 @@ def unbilled_age(db: Database, *, as_of: str, min_amount_cents: int = 0) -> dict
         WHERE p.status = 'closed'
         ORDER BY p.end_on, p.id
         """,
+        ),
         {},
     )
     periods: list[dict[str, Any]] = []
     for row in rows:
+        if customer_code and row["customer_code"] != customer_code.strip().upper():
+            continue
         closed = parse_date(str(row["end_on"]), field="end_on")
         days = days_between(closed, day)
         if days < 0:

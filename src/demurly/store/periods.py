@@ -177,6 +177,7 @@ def update_period_pricing(
     status: PeriodStatus,
 ) -> None:
     """Overwrite the priced facts of a period after a reprice."""
+    remember_period(conn, period_id)
     execute(
         conn,
         """
@@ -200,4 +201,11 @@ def update_period_pricing(
             "at": utc_now(),
             "id": period_id,
         },
+    )
+
+
+def remember_period(conn: sqlite3.Connection, period_id: int) -> None:
+    conn.execute(
+        "INSERT INTO period_history SELECT *,? FROM charge_periods WHERE id=?",
+        (utc_now(), period_id),
     )

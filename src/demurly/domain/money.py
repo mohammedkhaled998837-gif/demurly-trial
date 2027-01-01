@@ -106,5 +106,7 @@ def require_whole_cents(value: Decimal, *, field: str) -> int:
 
 def cents_of(text: str) -> int:
     """Read a formatted amount back as integer cents, for a difference."""
+    if text.startswith("-"):
+        return -cents_of(text[1:])
     whole, _, part = text.partition(".")
     return int(whole) * 100 + int((part + "00")[:2])

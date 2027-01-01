@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from demurly.domain.dates import format_date, parse_date
+from demurly.domain.dates import event_date, format_date
 from demurly.domain.identifiers import require_text
 from demurly.specs.errors import DemurlyError, ErrorCode
 from demurly.store import invoice_balances
@@ -36,7 +36,7 @@ def insert_credit_note(
         """,
         {
             "invoice": invoice_id,
-            "issued": format_date(parse_date(issued_on, field="issued_on")),
+            "issued": format_date(event_date(issued_on, field="issued_on")),
             "amount": amount_cents,
             "reason": require_text(reason, field="reason", limit=500),
             "by": require_text(created_by, field="actor"),
@@ -99,7 +99,7 @@ def insert_write_off(
         """,
         {
             "invoice": invoice_id,
-            "written": format_date(parse_date(written_on, field="written_on")),
+            "written": format_date(event_date(written_on, field="written_on")),
             "amount": amount_cents,
             "reason": require_text(reason, field="reason", limit=500),
             "by": created_by,
@@ -120,7 +120,7 @@ def reverse_credit_note_row(
         """,
         {
             "id": note_id,
-            "on": format_date(parse_date(reversed_on, field="reversed_on")),
+            "on": format_date(event_date(reversed_on, field="reversed_on")),
             "reason": require_text(reason, field="reason", limit=500),
         },
     )
@@ -138,7 +138,7 @@ def reverse_write_off_row(
         """,
         {
             "id": write_off_id,
-            "on": format_date(parse_date(reversed_on, field="reversed_on")),
+            "on": format_date(event_date(reversed_on, field="reversed_on")),
             "reason": require_text(reason, field="reason", limit=500),
         },
     )
@@ -150,7 +150,7 @@ def open_credit_note(conn: sqlite3.Connection, invoice_id: int) -> dict[str, Any
         conn,
         """
         SELECT * FROM credit_notes
-        WHERE invoice_id = :id AND reversed_on IS NULL
+        WHERE invoice_id = :id AND reversed_on IS NULL AND correction_vat IS NULL
         ORDER BY issued_on DESC, id DESC LIMIT 1
         """,
         {"id": invoice_id},

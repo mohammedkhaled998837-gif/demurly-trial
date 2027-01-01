@@ -32,6 +32,9 @@ def invoice_run(
     command rather than two passes over the same list. Without a rate the rate
     each contract carries applies.
     """
+    from demurly.domain.dates import event_date
+
+    event_date(issued_on, field="issued_on")
     conn = db.connection
     if customer_code is not None:
         codes = [organisation.get_customer(conn, customer_code)["code"]]
@@ -44,19 +47,21 @@ def invoice_run(
                 FROM charge_periods p
                 JOIN bookings b ON b.id = p.booking_id
                 JOIN customers cu ON cu.id = b.customer_id
-                WHERE p.status = :status
+                WHERE p.status = :status AND p.end_on<=:issued
                   AND p.id NOT IN (SELECT period_id FROM invoice_lines
                                    WHERE period_id IS NOT NULL)
                 ORDER BY cu.code
                 """,
-                {"status": PeriodStatus.CLOSED.value},
+                {"status": PeriodStatus.CLOSED.value, "issued": issued_on},
             ).fetchall()
         ]
     raised: list[dict[str, Any]] = []
     refused: list[dict[str, Any]] = []
     for code in codes:
         try:
-            invoice = create_invoice(db, actor=actor, customer_code=code, issued_on=issued_on)
+            invoice = create_invoice(
+                db, actor=actor, customer_code=code, issued_on=issued_on, billing_run=True
+            )
         except DemurlyError as error:
             refused.append({"customer": code, "code": error.code.code, "detail": error.detail})
             continue

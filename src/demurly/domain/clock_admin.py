@@ -5,11 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 from demurly.domain.clock import price_clock, resolve_tariffs
-from demurly.domain.period_admin import compute_period
+from demurly.domain.period_admin import compute_period, remember_terms
 from demurly.domain.tariffs import load_tiers
 from demurly.specs.enums import ChargeKind, PeriodStatus
 from demurly.specs.errors import DemurlyError, ErrorCode
-from demurly.store import audit, equipment, fragments, periods, tariffs
+from demurly.store import audit, equipment, fragments, periods
 from demurly.store.db import Database
 
 _IN_FLIGHT = fragments.compose(
@@ -106,7 +106,9 @@ def reprice_period(db: Database, *, actor: str, period_id: int) -> dict[str, Any
         if invoiced is not None:
             raise DemurlyError(
                 ErrorCode.PERIOD_STATE,
-                f"period #{period_id} is on invoice #{invoiced['invoice_id']}",
+                f"period #{period_id} is on invoice #{invoiced['invoice_id']}. "
+                "For a wrong move use move list then move correct --id ID "
+                "--on DAY --reason REASON --actor CLERK.",
                 field="period",
             )
         pending = conn.execute(
@@ -123,7 +125,9 @@ def reprice_period(db: Database, *, actor: str, period_id: int) -> dict[str, Any
         booking = equipment.get_booking(conn, str(period["booking_code"]))
         kind = ChargeKind.parse(period["charge_kind"], field="charge_kind")
         pricing = price_clock(conn, container=container, booking=booking, kind=kind)
-        carrier_tariff, _ = resolve_tariffs(conn, container=container, booking=booking, kind=kind)
+        carrier_tariff, _ = resolve_tariffs(
+            conn, container=container, booking=booking, kind=kind, on=pricing.window.start_on
+        )
         status = PeriodStatus.CLOSED if pricing.billable_days else PeriodStatus.NO_CHARGE
         before = int(period["amount_cents"])
         periods.update_period_pricing(
@@ -139,6 +143,7 @@ def reprice_period(db: Database, *, actor: str, period_id: int) -> dict[str, Any
             amount_cents=pricing.amount_cents,
             status=status,
         )
+        remember_terms(conn, period_id, pricing)
         audit.record(
             conn,
             actor=actor,
@@ -162,12 +167,12 @@ def period_view(db: Database, period_id: int) -> dict[str, Any]:
 
     conn = db.connection
     period = periods.get_period(conn, period_id)
-    tariff = tariffs.get_tariff(conn, int(period["tariff_id"]))
-    tiers = load_tiers(tariff["tiers_json"])
+    tariff = conn.execute("SELECT * FROM period_terms WHERE period_id=?", (period_id,)).fetchone()
+    tiers = load_tiers(tariff["tiers_json"]) if tariff["tiers_json"] else []
     return {
         "period": period,
         "tariff": {
-            "free_days": int(tariff["free_days"]),
+            "free_days": int(period["free_days"]),
             "day_basis": tariff["day_basis"],
             "tiers": [tier.as_dict() for tier in tiers],
         },

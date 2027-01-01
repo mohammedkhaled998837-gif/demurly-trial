@@ -9,8 +9,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from demurly.domain.clock import price_clock, resolve_tariffs
+from demurly.domain.clock import Pricing, price_clock, resolve_tariffs
 from demurly.domain.containers import normalise_container_number
+from demurly.domain.tariffs import serialise_tiers
 from demurly.specs.enums import ChargeKind, PeriodStatus
 from demurly.specs.errors import DemurlyError, ErrorCode
 from demurly.store import audit, equipment, periods
@@ -33,11 +34,22 @@ def compute_period(
         pricing = price_clock(conn, container=container, booking=booking, kind=kind)
         start_on = pricing.window.start_on.isoformat()
         _refuse_overlap(conn, container=container, kind=kind, start_on=start_on)
-        carrier_tariff, _ = resolve_tariffs(conn, container=container, booking=booking, kind=kind)
+        carrier_tariff, _ = resolve_tariffs(
+            conn, container=container, booking=booking, kind=kind, on=pricing.window.start_on
+        )
         status = PeriodStatus.CLOSED if pricing.billable_days else PeriodStatus.NO_CHARGE
         retracted = periods.find_void_period_for_clock(
             conn, container_id=int(container["id"]), charge_kind=kind, start_on=start_on
         )
+        # A corrected starting move changes the key of the same retracted clock.
+        if retracted is None:
+            old = conn.execute(
+                """SELECT id FROM charge_periods WHERE booking_id=?
+                AND container_id=? AND charge_kind=? AND status='void' ORDER BY id DESC LIMIT 1""",
+                (booking["id"], container["id"], kind.value),
+            ).fetchone()
+            if old is not None:
+                retracted = dict(old)
         if retracted is not None:
             return _revive_period(
                 conn,
@@ -64,6 +76,7 @@ def compute_period(
             amount_cents=pricing.amount_cents,
         )
         periods.set_period_status(conn, period_id, status)
+        remember_terms(conn, period_id, pricing)
         _record(
             conn,
             actor=actor,
@@ -74,6 +87,14 @@ def compute_period(
             pricing=pricing,
         )
         return periods.get_period(conn, period_id)
+
+
+def remember_terms(conn: Any, period_id: int, pricing: Pricing) -> None:
+    """Keep the terms a period was priced on, which may have been replaced since."""
+    conn.execute(
+        "UPDATE period_terms SET day_basis=?,tiers_json=? WHERE period_id=?",
+        (pricing.day_basis.value, serialise_tiers(pricing.tiers), period_id),
+    )
 
 
 def _refuse_overlap(
@@ -116,6 +137,7 @@ def _revive_period(
         amount_cents=pricing.amount_cents,
         status=status,
     )
+    remember_terms(conn, period_id, pricing)
     _record(
         conn,
         actor=actor,

@@ -75,7 +75,7 @@ def test_the_vat_return_totals_the_invoices_of_the_window(db: Database, world: W
     assert payload["months"][0]["vat"] == "4.20"
 
 
-def test_a_void_invoice_is_outside_the_vat_return(db: Database, world: World) -> None:
+def test_a_later_void_preserves_the_vat_return(db: Database, world: World) -> None:
     from demurly.domain.invoices import void_invoice
 
     _period(db, world)
@@ -85,8 +85,10 @@ def test_a_void_invoice_is_outside_the_vat_return(db: Database, world: World) ->
     )
     void_invoice(db, actor="billing", number=invoice.invoice["number"], reason="raised twice")
     payload = reporting.vat_return(db, start_on="2026-01-01", end_on="2026-01-31")
-    assert payload["total_vat"] == "0.00"
-    assert payload["invoices"] == []
+    assert payload["total_vat"] == "4.20"
+    assert [row["number"] for row in payload["invoices"]] == [invoice.invoice["number"]]
+    reversal = reporting.vat_return(db, start_on="2027-01-01", end_on="2027-01-01")
+    assert reversal["total_vat"] == "-4.20"
 
 
 def test_the_vat_window_must_run_forwards(db: Database, world: World) -> None:
@@ -346,8 +348,8 @@ def test_the_return_can_be_read_per_customer(db: Database, world: World) -> None
     assert payload["customers"][0]["vat_number"] == "EG123456789"
 
 
-def test_a_void_invoice_is_outside_the_customer_split(db: Database, world: World) -> None:
-    """A void invoice never counted, so it cannot carry tax per customer either."""
+def test_a_later_void_preserves_the_customer_split(db: Database, world: World) -> None:
+    """The tax remains in the original month until the dated reversal."""
     from demurly.domain.invoices import void_invoice
 
     _period(db, world)
@@ -357,7 +359,7 @@ def test_a_void_invoice_is_outside_the_customer_split(db: Database, world: World
     )
     void_invoice(db, actor="billing", number=invoice.invoice["number"], reason="raised twice")
     payload = reporting.vat_return(db, start_on="2026-01-01", end_on="2026-01-31")
-    assert payload["customers"] == []
+    assert [(r["customer"], r["vat"]) for r in payload["customers"]] == [(world.customer, "4.20")]
 
 
 def test_the_vat_command_takes_the_by_customer_flag(tmp_path, capsys) -> None:

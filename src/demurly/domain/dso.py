@@ -174,10 +174,9 @@ def _billed_by_customer(conn: Any, *, start_on: str, end_on: str) -> dict[str, i
     rows = conn.execute(
         """
         SELECT cu.code AS customer_code, sum(i.total_cents) AS total_cents
-        FROM invoices i
+        FROM revenue_events i
         JOIN customers cu ON cu.id = i.customer_id
-        WHERE i.status <> 'void'
-          AND i.issued_on BETWEEN :start AND :end
+        WHERE i.issued_on BETWEEN :start AND :end
         GROUP BY cu.code
         """,
         {"start": start_on, "end": end_on},

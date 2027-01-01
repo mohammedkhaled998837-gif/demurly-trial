@@ -10,7 +10,7 @@ from demurly.store.query import fetch_all
 
 
 def cheque_status_mix(db: Database, *, months: int = 6) -> dict[str, Any]:
-    """Cheques grouped by the month they came in and what became of them.
+    """Cheques grouped by receipt month and their status at its close.
 
     A month where a third of the paper bounced is a month the drawer took cheques it
     should have refused, and the split only shows once the month has closed. The last
@@ -20,11 +20,18 @@ def cheque_status_mix(db: Database, *, months: int = 6) -> dict[str, Any]:
     rows = fetch_all(
         db.connection,
         """
-        SELECT substr(received_on, 1, 7) AS month, status,
-               count(*) AS cheques, coalesce(sum(amount_cents), 0) AS cents
-        FROM cheques
-        GROUP BY month, status
-        ORDER BY month DESC, cheques DESC, status
+        SELECT substr(ch.received_on,1,7) AS month, coalesce((
+            SELECT status FROM (
+                SELECT id,status,settled_on,NULL AS redeposited_on FROM cheques
+                UNION ALL SELECT id,status,settled_on,redeposited_on FROM cheque_history
+            ) e WHERE e.id=ch.id AND substr(e.settled_on,1,7)<=substr(ch.received_on,1,7)
+              AND (e.redeposited_on IS NULL OR
+                   substr(e.redeposited_on,1,7)>substr(ch.received_on,1,7))
+            LIMIT 1),'held') AS state,
+            count(*) AS cheques,sum(ch.amount_cents) AS cents
+        FROM cheques ch
+        GROUP BY month,state
+        ORDER BY month DESC, cheques DESC, state
         """,
         {},
     )
@@ -40,7 +47,7 @@ def cheque_status_mix(db: Database, *, months: int = 6) -> dict[str, Any]:
         per_month.append(
             {
                 "month": row["month"],
-                "status": row["status"],
+                "status": row["state"],
                 "cheques": int(row["cheques"]),
                 "amount": format_cents(int(row["cents"])),
                 "amount_cents": int(row["cents"]),

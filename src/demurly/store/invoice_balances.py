@@ -99,7 +99,8 @@ def invoice_of_kind_on(
         conn,
         """
         SELECT * FROM invoices
-        WHERE customer_id = :customer AND kind = :kind AND issued_on = :issued
+        WHERE customer_id = :customer AND kind = :kind
+          AND coalesce(interest_through,issued_on) = :issued
           AND status <> 'void'
         """,
         {"customer": customer_id, "kind": kind, "issued": issued_on},
@@ -112,7 +113,7 @@ def billed_interest_cents(conn: sqlite3.Connection, *, customer_id: int, as_of: 
         conn,
         """
         SELECT COALESCE(sum(subtotal_cents), 0) AS billed FROM invoices
-        WHERE customer_id = :customer AND kind = :kind AND status <> 'void'
+        WHERE customer_id = :customer AND kind = :kind AND (status <> 'void' OR voided_on>:as_of)
           AND issued_on <= :as_of
         """,
         {"customer": customer_id, "kind": "interest", "as_of": as_of},

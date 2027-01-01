@@ -54,7 +54,10 @@ def test_an_applied_receipt_leaves_the_report(db: Database, world: World) -> Non
         reference="DEP-1",
         invoice_number=invoice["number"],
     )
-    payload = unapplied_credits(db, as_of="2026-01-15")
+    early = unapplied_credits(db, as_of="2026-01-15")
+    assert early["total"] == "30.00"
+    assert early["credits"][0]["remaining"] == "30.00"
+    payload = unapplied_credits(db, as_of="2026-01-20")
     assert payload["credits"] == []
     assert payload["total"] == "0.00"
 

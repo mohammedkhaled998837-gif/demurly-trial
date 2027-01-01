@@ -64,9 +64,16 @@ def test_the_month_says_how_much_came_back(db: Database, world: World) -> None:
     )
     payload = cheque_flow(db)
     month = payload["months"][0]
-    assert month["bounced"] == 1
-    assert month["bounced_amount"] == "70.00"
-    assert month["bounce_rate"] == 70.0
+    assert month["bounced"] == 0
+    assert month["bounced_amount"] == "0.00"
+    assert month["bounce_rate"] == 0.0
+    assert month["held_amount"] == "100.00"
+    returned = payload["months"][1]
+    assert returned["month"] == "2026-03"
+    assert returned["bounced"] == 1
+    assert returned["bounced_amount"] == "70.00"
+    assert returned["held_amount"] == "30.00"
+    assert cheque_flow(db, since="2026-03-01")["held"] == "30.00"
     assert payload["bounce_rate"] == 70.0
 
 

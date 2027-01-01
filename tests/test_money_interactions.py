@@ -173,10 +173,10 @@ def test_a_voided_clock_can_be_computed_again(db: Database, world: World) -> Non
     assert int(again["amount_cents"]) == int(first["amount_cents"])
 
 
-def test_a_credit_note_in_the_vat_return_adds_up_and_a_voided_invoice_drops_out(
+def test_a_credit_note_and_its_reversal_stay_in_the_return_after_a_later_void(
     db: Database, world: World
 ) -> None:
-    """net + vat = total on a credit row, and a void invoice counts neither way."""
+    """A credit and reversal cancel on their own days. A later void belongs to a later return."""
     _invoice(db, world, number="INV-VAT", total="114.00", due_on="2026-02-05", vat_cents=1400)
     credit_invoice(
         db,
@@ -201,13 +201,13 @@ def test_a_credit_note_in_the_vat_return_adds_up_and_a_voided_invoice_drops_out(
         reason="the credit was raised against the wrong invoice",
     )
     withdrawn = vat.vat_return(db, start_on="2026-01-01", end_on="2026-01-31")
-    assert withdrawn["credit_notes"] == []
+    assert [r["vat"] for r in withdrawn["credit_notes"]] == ["-7.00", "7.00"]
     assert withdrawn["total_vat_cents"] == 1400
 
     void_invoice(db, actor="manager", number="INV-VAT", reason="raised against the wrong box")
     after = vat.vat_return(db, start_on="2026-01-01", end_on="2026-01-31")
-    assert after["credit_notes"] == []
-    assert after["total_vat_cents"] == 0
+    assert after == withdrawn
+    assert after["total_vat_cents"] == 1400
 
 
 def test_ageing_and_the_statement_read_the_ledger_as_it_stood_on_their_date(
@@ -251,10 +251,8 @@ def test_ageing_and_the_statement_read_the_ledger_as_it_stood_on_their_date(
     assert windowed["invoices"][0]["settled"] is True
 
 
-def test_the_month_pack_leaves_out_a_waiver_on_a_period_that_was_voided(
-    db: Database, world: World
-) -> None:
-    """A retracted charge is not money the desk gave up that month."""
+def test_the_month_pack_keeps_a_waiver_on_a_period_voided_later(db: Database, world: World) -> None:
+    """The decision was in force when the month closed."""
     from demurly.domain.disputes import decide_dispute, open_dispute
     from demurly.domain.monthly_pack import monthly_pack
     from demurly.specs.enums import DisputeStatus
@@ -284,7 +282,7 @@ def test_the_month_pack_leaves_out_a_waiver_on_a_period_that_was_voided(
 
     void_period(db, actor="manager", period_id=int(period["id"]), reason="wrong booking")
     after = monthly_pack(db, month="2026-01")
-    assert cents_of(after["disputes"]["waived"]) == 0
+    assert cents_of(after["disputes"]["waived"]) == 1000
 
 
 def test_voiding_an_invoice_waits_for_the_documents_hanging_off_it(
@@ -470,6 +468,12 @@ def test_a_reference_that_was_reversed_can_be_imported_again(db: Database, world
         db, actor="cashier", payment_id=int(paid["id"]), reversed_on="2026-02-07", reason="returned"
     )
 
+    duplicate = import_payments(db, actor="cashier", path=path)
+    assert duplicate.accepted == 0
+    assert "2026-02-07" in duplicate.rejected[0]["detail"]
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("2026-02-06", "2026-02-08"), encoding="utf-8"
+    )
     again = import_payments(db, actor="cashier", path=path)
     assert again.accepted == 1
     assert billing.get_invoice(db.connection, "INV-BANK")["status"] == "paid"
@@ -682,7 +686,7 @@ def test_the_doctor_stays_healthy_on_a_ledger_full_of_adjustments(
     assert report["status"] == "ok", report["checks"]
 
 
-def test_the_vat_file_an_accountant_gets_carries_no_withdrawn_rows(
+def test_the_vat_file_records_the_withdrawal_on_its_own_day(
     db: Database, world: World, tmp_path
 ) -> None:
     """The CSV is the document that gets filed, so it matches the return."""
@@ -698,6 +702,10 @@ def test_the_vat_file_an_accountant_gets_carries_no_withdrawn_rows(
     path = tmp_path / "vat.csv"
     result = export_vat(db, path=path, start_on="2026-01-01", end_on="2026-01-31")
     rows = path.read_text(encoding="utf-8").strip().splitlines()
-    assert result["rows"] == 1  # the invoice only: the credit note was withdrawn
-    assert len(rows) == 2  # header plus one row
+    assert result["rows"] == 3
+    assert len(rows) == 4
+    assert "2026-01-20" in rows[2]
+    assert "-7.00" in rows[2]
+    assert "2026-01-22" in rows[3]
+    assert "credit_reversal" in rows[3]
     assert "credit_note" not in rows[1]

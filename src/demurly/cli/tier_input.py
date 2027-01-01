@@ -27,7 +27,8 @@ def read_tiers(path: Path | None, inline: str | None) -> list[dict[str, object]]
 def tariff_line(record: dict[str, object]) -> str:
     """The one-line summary every tariff command prints."""
     head = record.get("customer_code") or record["carrier_code"]
+    since = f"\tfrom {record['from']}" if record.get("from") else ""
     return (
         f"{head}\t{record['type_code']}\t{record['charge_kind']}\t"
-        f"free {record['free_days']}d\t{record['day_basis']}"
+        f"free {record['free_days']}d\t{record['day_basis']}{since}"
     )

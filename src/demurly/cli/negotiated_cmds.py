@@ -31,6 +31,12 @@ from demurly.store import customer_tariffs
 @click.option("--basis", required=True, type=click.Choice([item.value for item in DayBasis]))
 @click.option("--tiers", "tiers_inline", default=None, help="Tier table as inline JSON.")
 @click.option("--tiers-file", type=click.Path(path_type=Path, exists=True), default=None)
+@click.option(
+    "--from",
+    "effective_on",
+    default=None,
+    help="Only for clocks that start on this day or later. Every unbilled clock if left out.",
+)
 @click.option("--actor", required=True)
 @click.pass_obj
 def tariff_negotiate(
@@ -42,6 +48,7 @@ def tariff_negotiate(
     basis: str,
     tiers_inline: str | None,
     tiers_file: Path | None,
+    effective_on: str | None,
     actor: str,
 ) -> None:
     """Agree negotiated terms with one customer, overriding the published table."""
@@ -54,6 +61,7 @@ def tariff_negotiate(
         free_days=free_days,
         day_basis=DayBasis.parse(basis, field="basis"),
         tiers=read_tiers(tiers_file, tiers_inline),
+        effective_on=effective_on,
     )
     emit(
         record,
@@ -70,6 +78,12 @@ def tariff_negotiate(
 @click.option("--basis", required=True, type=click.Choice([item.value for item in DayBasis]))
 @click.option("--tiers", "tiers_inline", default=None)
 @click.option("--tiers-file", type=click.Path(path_type=Path, exists=True), default=None)
+@click.option(
+    "--from",
+    "effective_on",
+    default=None,
+    help="First day of the new terms, today if left out. Earlier clocks keep the old ones.",
+)
 @click.option("--actor", required=True)
 @click.pass_obj
 def tariff_renegotiate(
@@ -81,6 +95,7 @@ def tariff_renegotiate(
     basis: str,
     tiers_inline: str | None,
     tiers_file: Path | None,
+    effective_on: str | None,
     actor: str,
 ) -> None:
     """Replace the terms of negotiated tariff that already exists."""
@@ -93,6 +108,7 @@ def tariff_renegotiate(
         free_days=free_days,
         day_basis=DayBasis.parse(basis, field="basis"),
         tiers=read_tiers(tiers_file, tiers_inline),
+        effective_on=effective_on,
     )
     emit(
         record,
@@ -105,10 +121,21 @@ def tariff_renegotiate(
 @click.option("--customer", "customer_code", required=True)
 @click.option("--type", "type_code", required=True)
 @charge_kind_option
+@click.option(
+    "--from",
+    "effective_on",
+    default=None,
+    help="First day of the published terms, today if left out. Earlier clocks keep the old ones.",
+)
 @click.option("--actor", required=True)
 @click.pass_obj
 def tariff_retire(
-    runtime: Runtime, customer_code: str, type_code: str, kind: str, actor: str
+    runtime: Runtime,
+    customer_code: str,
+    type_code: str,
+    kind: str,
+    effective_on: str | None,
+    actor: str,
 ) -> None:
     """Retire negotiated terms so the published table prices the booking again."""
     record = retire_customer_tariff(
@@ -117,11 +144,13 @@ def tariff_retire(
         customer_code=customer_code,
         type_code=type_code,
         kind=ChargeKind.parse(kind, field="kind"),
+        effective_on=effective_on,
     )
     emit(
         record,
         as_json=runtime.as_json,
-        text=f"{record['customer_code']}\t{record['type_code']}\t{record['charge_kind']}\tretired",
+        text=f"{record['customer_code']}\t{record['type_code']}\t{record['charge_kind']}\t"
+        f"retired\tfrom {record['from']}",
     )
 
 

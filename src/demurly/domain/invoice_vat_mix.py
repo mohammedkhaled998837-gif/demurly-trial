@@ -21,12 +21,11 @@ def invoice_vat_mix(db: Database, *, months: int = 6) -> dict[str, Any]:
         db.connection,
         """
         SELECT substr(issued_on, 1, 7) AS month,
-               count(*) AS invoices,
+               sum(issued) AS invoices,
                coalesce(sum(subtotal_cents), 0) AS subtotal_cents,
                coalesce(sum(discount_cents), 0) AS discount_cents,
                coalesce(sum(total_cents), 0) AS total_cents
-        FROM invoices
-        WHERE status <> 'void'
+        FROM revenue_events
         GROUP BY month
         ORDER BY month DESC
         """,
@@ -39,7 +38,7 @@ def invoice_vat_mix(db: Database, *, months: int = 6) -> dict[str, Any]:
         discount = int(row["discount_cents"])
         total = int(row["total_cents"])
         net = subtotal - discount
-        tax = max(total - net, 0)
+        tax = total - net
         months_out.append(
             {
                 "month": row["month"],

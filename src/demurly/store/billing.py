@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from demurly.domain.dates import format_date, parse_date
+from demurly.domain.dates import event_date, format_date, parse_date
 from demurly.domain.identifiers import normalise_code, require_text
 from demurly.specs.enums import InvoiceStatus
 from demurly.specs.errors import DemurlyError, ErrorCode
@@ -52,7 +52,7 @@ def create_invoice(
         {
             "number": cleaned,
             "customer": customer_id,
-            "issued": format_date(parse_date(issued_on, field="issued_on")),
+            "issued": format_date(event_date(issued_on, field="issued_on")),
             "due": format_date(parse_date(due_on, field="due_on")),
             "status": InvoiceStatus.ISSUED.value,
             "subtotal": subtotal_cents,
@@ -113,7 +113,7 @@ def get_invoice(conn: sqlite3.Connection, number: str) -> dict[str, Any]:
     return fetch_one(
         conn,
         """
-        SELECT v.*, c.code AS customer_code, c.vat_number FROM invoices v
+        SELECT v.*, c.code AS customer_code FROM invoices v
         JOIN customers c ON c.id = v.customer_id
         WHERE v.number = :number
         """,
@@ -149,7 +149,7 @@ def list_invoices(
     return fetch_all(
         conn,
         """
-        SELECT v.*, c.code AS customer_code, c.vat_number FROM invoices v
+        SELECT v.*, c.code AS customer_code FROM invoices v
         JOIN customers c ON c.id = v.customer_id
         WHERE (:status IS NULL OR v.status = :status)
           AND (:customer IS NULL OR c.code = :customer)
@@ -171,8 +171,15 @@ def lines_for_invoice(conn: sqlite3.Connection, invoice_id: int) -> list[dict[st
     return fetch_all(
         conn,
         """
-        SELECT l.*, c.number AS container_number, p.charge_kind, p.start_on, p.end_on
+        SELECT l.*, c.number AS container_number, p.charge_kind,
+               coalesce((SELECT h.start_on FROM period_history h WHERE h.id=p.id
+                  AND h.status='invoiced' AND h.changed_at>=v.created_at
+                  ORDER BY h.rowid LIMIT 1),p.start_on) AS start_on,
+               coalesce((SELECT h.end_on FROM period_history h WHERE h.id=p.id
+                  AND h.status='invoiced' AND h.changed_at>=v.created_at
+                  ORDER BY h.rowid LIMIT 1),p.end_on) AS end_on
         FROM invoice_lines l
+        JOIN invoices v ON v.id=l.invoice_id
         LEFT JOIN charge_periods p ON p.id = l.period_id
         LEFT JOIN containers c ON c.id = p.container_id
         WHERE l.invoice_id = :id

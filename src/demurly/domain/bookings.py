@@ -72,6 +72,8 @@ def close_booking(
             JOIN containers c ON c.id = m.container_id
             WHERE m.booking_id = :booking
               AND c.status IN ('discharged', 'gated_out')
+              AND m.booking_id = (SELECT n.booking_id FROM moves n WHERE n.container_id = c.id
+                                      ORDER BY n.occurred_on DESC, n.id DESC LIMIT 1)
             LIMIT 1
             """,
             {"booking": int(booking["id"])},
@@ -117,11 +119,9 @@ def retire_container(db: Database, *, actor: str, number: str, reason: str) -> d
         open_clock = find_one(
             conn,
             """
-            SELECT code FROM bookings b
-            WHERE b.status = 'open'
-              AND EXISTS (SELECT 1 FROM moves m
-                          WHERE m.booking_id = b.id AND m.container_id = :container)
-            LIMIT 1
+            SELECT b.code FROM moves m JOIN bookings b ON b.id = m.booking_id
+            WHERE b.status = 'open' AND m.container_id = :container
+            ORDER BY m.occurred_on DESC, m.id DESC LIMIT 1
             """,
             {"container": int(container["id"])},
         )

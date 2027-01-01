@@ -21,10 +21,9 @@ def write_off_vs_credit(db: Database, *, months: int = 6) -> dict[str, Any]:
     notes = fetch_all(
         db.connection,
         """
-        SELECT substr(issued_on, 1, 7) AS month,
-               count(*) AS rows, coalesce(sum(amount_cents), 0) AS cents
-        FROM credit_notes
-        WHERE reversed_on IS NULL
+        SELECT substr(day, 1, 7) AS month,
+               sum(event='credit_note') AS rows, -sum(cents) AS cents
+        FROM money_events WHERE event IN ('credit_note','credit_reversal')
         GROUP BY month
         """,
         {},
@@ -32,10 +31,9 @@ def write_off_vs_credit(db: Database, *, months: int = 6) -> dict[str, Any]:
     offs = fetch_all(
         db.connection,
         """
-        SELECT substr(written_on, 1, 7) AS month,
-               count(*) AS rows, coalesce(sum(amount_cents), 0) AS cents
-        FROM write_offs
-        WHERE reversed_on IS NULL
+        SELECT substr(day, 1, 7) AS month,
+               sum(event='write_off') AS rows, -sum(cents) AS cents
+        FROM money_events WHERE event IN ('write_off','write_off_reversal')
         GROUP BY month
         """,
         {},

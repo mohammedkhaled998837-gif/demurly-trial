@@ -3,13 +3,36 @@
 All notable changes to this project are recorded here. The format follows
 Keep a Changelog and the project uses semantic versioning.
 
-## Programme milestones
-
-- **10% of the value target, 2026-12-27.** The estimator puts the repository at
-  $50.15 against a $500 target. The first grading run is recorded here once it
-  happens; it is pending because the OpenRouter key has not been issued yet.
-
 ## [Unreleased]
+
+## [0.47.0] - 2027-01-01
+
+### Added
+
+- `move remove` takes back a container's newest move when it was typed on the wrong box or booking. A charge that rests on it has to be voided first, and the audit trail keeps the entry.
+- `move correct` keeps the original entry and every dated change in `move list`. The desk can correct any move in order, including both clocks at gate-out, after a booking closes or a customer goes on hold.
+- Unbilled periods are priced again, including changes into and out of free time. Billed changes use the original tariff, discount and VAT. A supplement collects a shortfall and a credit frees excess receipts, keeping waivers and decided disputes.
+- `upgrade` applies schema 28. Opening an old file also announces the upgrade. The ledger recovers dates from audit entries and flags missing history.
+
+### Fixed
+
+- A move goes only on the booking its container was discharged on. Before, a gate-out typed on another booking billed the wrong customer and left the right one running.
+- A returned container can be discharged again on a new booking, and its moves keep their order across bookings.
+- A clock is priced on the terms of the day it started. Before, a price revised in February also raised a January box that had not been priced yet. `tariff revise`, `renegotiate`, `negotiate` and `retire` take `--from` for the first day, which may lie ahead.
+- Every file import names each refused line with its reason. The move import only gave the count.
+- A credit note or write-off cannot be dated before its invoice was issued.
+- Month-end packs, statements, ageing, collections, revenue, balances, DSO, VAT and dated exports use the movements through the requested day. Voids, replacements, credits, write-offs, returns, releases and reversals keep their own dates. Statement windows show movements even without a new invoice.
+- VAT and terms checks use the issued bill. Interest carries no VAT. Changes to tariffs and customer rates leave sent bills intact.
+- Historical runs and reports respect holds, closures and retirement dates. Customer filters also apply to control reports. Cheque flow carries the drawer forward and dates returns separately from receipts.
+- Actual moves and money entries reject future dates. Previews, promises and plans remain available. Reversed date ranges and duplicate receipt references are refused.
+- The test desk starts on a fixed UTC day and runs the README quick start against a new file.
+
+- `clock show` displays the stored terms, including negotiated rates. A voided period keeps its identity when the corrected opening day changes. `invoice run` leaves later returns for the next run and the monthly pack reports disputed waivers by decision day.
+- `report statements` and `export statement` include windows with only adjustments. `export pack` lists dated movements. The credit review and call list keep other accounts' holds out of a customer selection.
+- Receipts dated before their invoices remain deposits until issue. A return reopens instalments that receipt settled. A bank reference can be reused from its return day. A redeposit keeps the earlier bounce and counts the original cheque once. Prior statements keep the original cheque note. A later full waiver leaves earlier unbilled registers unchanged.
+- Invoice status and cheque status mixes use month-end states. Terms and VAT mixes use the billed terms and dated amounts. Corrections do not trigger false hold or limit warnings.
+
+- `report unbilled` and `report unbilled-age` deduct goodwill and upheld claims, including partial waivers. Replacement interest bills retain the accrual cutoff so repeating the original run cannot charge it again.
 
 ## [0.46.125] - 2026-12-29
 
@@ -2969,6 +2992,20 @@ that fails on v0.39.0 and passes here.
   the report rather than copying them. Cross-file duplicate blocks stay at 2.
 
 ## [Unreleased]
+
+### Added
+
+- `move correct` keeps the original entry and every dated change in `move list`. The desk can correct any move in order, including both clocks at gate-out, after a booking closes or a customer goes on hold.
+- Unbilled periods are priced again, including changes into and out of free time. Billed changes use the original tariff, discount and VAT. A supplement collects a shortfall and a credit frees excess receipts, keeping waivers and decided disputes.
+- `upgrade` applies schema 28. Opening an old file also announces the upgrade. The ledger recovers dates from audit entries and flags missing history.
+
+### Fixed
+
+- Month-end packs, statements, ageing, collections, revenue, balances, DSO, VAT and dated exports use the movements through the requested day. Voids, replacements, credits, write-offs, returns, releases and reversals keep their own dates. Statement windows show movements even without a new invoice.
+- VAT and terms checks use the issued bill. Interest carries no VAT. Changes to tariffs and customer rates leave sent bills intact.
+- Historical runs and reports respect holds, closures and retirement dates. Customer filters also apply to control reports. Cheque flow carries the drawer forward and dates returns separately from receipts.
+- Actual moves and money entries reject future dates. Previews, promises and plans remain available. Reversed date ranges and duplicate receipt references are refused.
+- The test desk starts on a fixed UTC day and runs the README quick start against a new file.
 
 ### Measurement
 The 0.8.0 section below was written after the tag was cut (the anchor this

@@ -80,6 +80,7 @@ def test_retiring_the_agreement_returns_the_booking_to_the_published_table(
         customer_code=world.customer,
         type_code=world.type_code,
         kind=ChargeKind.DEMURRAGE,
+        effective_on="2026-01-01",
     )
     assert retired["active"] == 0
     pricing = preview_period(
@@ -107,6 +108,7 @@ def test_renegotiating_replaces_the_terms_and_reinstates_them(db: Database, worl
         customer_code=world.customer,
         type_code=world.type_code,
         kind=ChargeKind.DEMURRAGE,
+        effective_on="2026-01-01",
     )
     revised = revise_customer_tariff(
         db,
@@ -117,6 +119,7 @@ def test_renegotiating_replaces_the_terms_and_reinstates_them(db: Database, worl
         free_days=7,
         day_basis=DayBasis.CALENDAR,
         tiers=[{"from_day": 1, "to_day": None, "per_day_cents": 900}],
+        effective_on="2026-01-01",
     )
     assert revised["active"] == 1
     assert revised["free_days"] == 7

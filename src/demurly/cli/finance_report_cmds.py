@@ -16,6 +16,7 @@ from demurly.domain.money import parse_basis_points
 
 
 @click.command("vat")
+@customer_option
 @click.option("--from", "start_on", required=True, help="First day of the window.")
 @click.option("--to", "end_on", required=True, help="Last day of the window.")
 @click.option(
@@ -32,10 +33,17 @@ from demurly.domain.money import parse_basis_points
 )
 @click.pass_obj
 def report_vat(
-    runtime: Runtime, start_on: str, end_on: str, by_customer: bool, by_segment: bool
+    runtime: Runtime,
+    start_on: str,
+    end_on: str,
+    by_customer: bool,
+    by_segment: bool,
+    customer_code: str | None,
 ) -> None:
     """Output VAT per month from the invoices actually issued."""
-    payload = reporting.vat_return(runtime.open(), start_on=start_on, end_on=end_on)
+    payload = reporting.vat_return(
+        runtime.open(), start_on=start_on, end_on=end_on, customer_code=customer_code
+    )
     if by_segment:
         text = table(payload["segments"], ["segment", "invoices", "vat", "without_vat_number"])
     elif by_customer:

@@ -22,6 +22,7 @@ from demurly.domain.tariff_admin import register_tariff
 from demurly.specs.enums import ChargeKind, ContainerStatus, DayBasis, LocationKind, MoveKind
 from demurly.store import equipment
 from demurly.store.db import Database
+from desk_day import desk_day as desk_day
 
 VALID_CONTAINER = "CSQU3054383"
 

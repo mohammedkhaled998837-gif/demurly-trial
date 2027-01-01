@@ -16,7 +16,7 @@ from typing import Any
 from demurly.domain.money import format_cents
 from demurly.domain.months import months_back
 from demurly.store.db import Database
-from demurly.store.query import fetch_all
+from demurly.store.money_days import APPLIED, LOSSES, SALES, movements
 
 
 def roll_forward(
@@ -35,16 +35,24 @@ def roll_forward(
     day = date.fromisoformat(as_of)
     wanted = None if customer_code is None else customer_code.strip().upper()
     windows = months_back(day, months)
-    rows = _movements(db, wanted=wanted)
+    rows = movements(db.connection, end=as_of, customer=wanted)
+    opening = 0
     by_month: dict[str, dict[str, int]] = {}
     for row in rows:
-        month = str(row["moved_on"])[:7]
+        event = row["event"]
+        if event not in SALES | APPLIED | LOSSES:
+            continue
+        if row["day"] < windows[0][1].isoformat():
+            opening += row["cents"]
+            continue
+        month = row["day"][:7]
         bucket = by_month.setdefault(month, {"billed": 0, "collected": 0, "given_up": 0})
-        kind = str(row["kind"])
-        cents = int(row["cents"])
-        if kind in bucket:
-            bucket[kind] = bucket[kind] + cents
-    opening = _opening(db, windows[0][1], wanted=wanted)
+        if event in {"invoice", "void"}:
+            bucket["billed"] += row["cents"]
+        elif event in APPLIED:
+            bucket["collected"] -= row["cents"]
+        else:
+            bucket["given_up"] -= row["cents"]
     months_out: list[dict[str, Any]] = []
     running = opening
     for month, _start, _end in windows:
@@ -67,7 +75,14 @@ def roll_forward(
             }
         )
         running = closing
-    actual = _outstanding_at(db, windows[-1][2], wanted=wanted)
+    from demurly.domain.balances import outstanding_cents
+    from demurly.store.reports import open_invoices_with_paid
+
+    actual = sum(
+        outstanding_cents(i)
+        for i in open_invoices_with_paid(db.connection, as_of=as_of)
+        if wanted is None or i["customer_code"] == wanted
+    )
     return {
         "as_of": as_of,
         "customer": wanted,
@@ -82,64 +97,3 @@ def roll_forward(
         "difference": format_cents(running - actual),
         "ties": running == actual,
     }
-
-
-def _movements(db: Database, *, wanted: str | None) -> list[dict[str, Any]]:
-    """Every movement that changes what the book owes, with the day it happened."""
-    rows = fetch_all(
-        db.connection,
-        """
-        SELECT v.issued_on AS moved_on, 'billed' AS kind, v.total_cents AS cents,
-               cu.code AS customer_code
-        FROM invoices v
-        JOIN customers cu ON cu.id = v.customer_id
-        WHERE v.status <> 'void'
-        UNION ALL
-        SELECT p.received_on AS moved_on, 'collected' AS kind, p.amount_cents AS cents,
-               cu.code AS customer_code
-        FROM payments p
-        JOIN customers cu ON cu.id = p.customer_id
-        WHERE p.id NOT IN (SELECT payment_id FROM payment_reversals)
-        UNION ALL
-        SELECT c.issued_on AS moved_on, 'given_up' AS kind, c.amount_cents AS cents,
-               cu.code AS customer_code
-        FROM credit_notes c
-        JOIN invoices v ON v.id = c.invoice_id
-        JOIN customers cu ON cu.id = v.customer_id
-        WHERE c.reversed_on IS NULL AND v.status <> 'void'
-        UNION ALL
-        SELECT w.written_on AS moved_on, 'given_up' AS kind, w.amount_cents AS cents,
-               cu.code AS customer_code
-        FROM write_offs w
-        JOIN invoices v ON v.id = w.invoice_id
-        JOIN customers cu ON cu.id = v.customer_id
-        WHERE w.reversed_on IS NULL AND v.status <> 'void'
-        """,
-        {},
-    )
-    if wanted is None:
-        return rows
-    return [row for row in rows if str(row["customer_code"]).upper() == wanted]
-
-
-def _opening(db: Database, before: date, *, wanted: str | None) -> int:
-    """What the book owed the day before the first month being reported."""
-    total = 0
-    for row in _movements(db, wanted=wanted):
-        if str(row["moved_on"]) >= before.isoformat():
-            continue
-        total += int(row["cents"]) if row["kind"] == "billed" else -int(row["cents"])
-    return total
-
-
-def _outstanding_at(db: Database, at: date, *, wanted: str | None) -> int:
-    """What the ledger says is owed at a date, worked out from the same movements."""
-    total = 0
-    for row in _movements(db, wanted=wanted):
-        if str(row["moved_on"]) > at.isoformat():
-            continue
-        total += int(row["cents"]) if row["kind"] == "billed" else -int(row["cents"])
-    return total
-
-
-__all__ = ["roll_forward"]

@@ -15,10 +15,16 @@ from demurly.store import invoice_balances, receipts, reports
 
 
 def _price_everything(
-    conn: Any, customer: dict[str, Any], *, period_ids: tuple[int, ...] = ()
+    conn: Any,
+    customer: dict[str, Any],
+    *,
+    period_ids: tuple[int, ...] = (),
+    through: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, int, int, int]:
     """Price the unbilled periods of a customer and refuse when there is nothing to bill."""
     periods = reports.billable_periods_for_customer(conn, int(customer["id"]))
+    if through:
+        periods = [p for p in periods if p["end_on"] <= through]
     if period_ids:
         wanted = set(period_ids)
         periods = [period for period in periods if int(period["id"]) in wanted]

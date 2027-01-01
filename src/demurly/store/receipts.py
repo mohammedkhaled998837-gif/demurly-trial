@@ -10,7 +10,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from demurly.domain.dates import format_date, parse_date
+from demurly.domain.dates import event_date, format_date
 from demurly.domain.identifiers import normalise_code, require_text
 from demurly.specs.enums import PaymentMethod
 from demurly.specs.errors import DemurlyError, ErrorCode
@@ -42,6 +42,27 @@ def insert_payment(
     reference: str,
 ) -> int:
     """Insert one payment receipt."""
+    day = event_date(received_on, field="received_on").isoformat()
+    reference = require_text(reference, field="reference", limit=64)
+    previous = conn.execute(
+        """SELECT p.id,r.reversed_on FROM payments p
+        LEFT JOIN payment_reversals r ON r.payment_id=p.id
+        WHERE p.customer_id=? AND p.reference=? ORDER BY p.id DESC LIMIT 1""",
+        (customer_id, reference),
+    ).fetchone()
+    if previous and not previous["reversed_on"]:
+        raise DemurlyError(
+            ErrorCode.DUPLICATE,
+            f"Reference {reference} already received. Use payment show --id {previous['id']}.",
+            field="reference",
+        )
+    if previous and day < previous["reversed_on"]:
+        raise DemurlyError(
+            ErrorCode.INVALID_DATE,
+            f"Reference {reference} was reversed on {previous['reversed_on']}. "
+            f"Use payment record --received {previous['reversed_on']} for the replacement.",
+            field="received_on",
+        )
     if amount_cents <= 0:
         raise DemurlyError(ErrorCode.INVALID_VALUE, "a payment must be positive", field="amount")
     return execute(
@@ -52,7 +73,7 @@ def insert_payment(
         """,
         {
             "customer": customer_id,
-            "received": format_date(parse_date(received_on, field="received_on")),
+            "received": day,
             "amount": amount_cents,
             "method": method.value,
             "reference": require_text(reference, field="reference", limit=64),
@@ -82,7 +103,12 @@ def payment_with_reference(
 
 
 def insert_allocation(
-    conn: sqlite3.Connection, *, payment_id: int, invoice_id: int, amount_cents: int
+    conn: sqlite3.Connection,
+    *,
+    payment_id: int,
+    invoice_id: int,
+    amount_cents: int,
+    initial: bool = False,
 ) -> int:
     """Apply part of a payment to one invoice."""
     if amount_cents <= 0:
@@ -92,10 +118,17 @@ def insert_allocation(
     return execute(
         conn,
         """
-        INSERT INTO payment_allocations (payment_id, invoice_id, amount_cents)
-        VALUES (:payment, :invoice, :amount)
+        INSERT INTO payment_allocations (payment_id, invoice_id, amount_cents, applied_on)
+        VALUES (:payment, :invoice, :amount, coalesce(:day,
+                (SELECT max(received_on,issued_on) FROM payments,invoices
+                 WHERE payments.id=:payment AND invoices.id=:invoice)))
         """,
-        {"payment": payment_id, "invoice": invoice_id, "amount": amount_cents},
+        {
+            "payment": payment_id,
+            "invoice": invoice_id,
+            "amount": amount_cents,
+            "day": None if initial else utc_now()[:10],
+        },
     )
 
 
@@ -204,7 +237,7 @@ def insert_payment_reversal(
         """,
         {
             "payment": payment_id,
-            "reversed": format_date(parse_date(reversed_on, field="reversed_on")),
+            "reversed": format_date(event_date(reversed_on, field="reversed_on")),
             "reason": require_text(reason, field="reason", limit=500),
             "by": created_by,
             "at": utc_now(),
@@ -281,4 +314,21 @@ def drop_allocation(conn: sqlite3.Connection, *, allocation_id: int) -> None:
     returned payment: the receipt still exists and still belongs to the customer,
     and only the line pointing it at the wrong bill goes.
     """
-    execute(conn, "DELETE FROM payment_allocations WHERE id = :id", {"id": allocation_id})
+    release(conn, allocation_id)
+
+
+def release(conn: sqlite3.Connection, allocation_id: int, amount: int | None = None) -> None:
+    row = conn.execute("SELECT * FROM payment_allocations WHERE id=?", (allocation_id,)).fetchone()
+    cents = amount if amount is not None else row["amount_cents"]
+    conn.execute(
+        """INSERT INTO released_allocations
+        (payment_id,invoice_id,amount_cents,applied_on,released_on) VALUES (?,?,?,?,?)""",
+        (row["payment_id"], row["invoice_id"], cents, row["applied_on"], utc_now()[:10]),
+    )
+    if row["amount_cents"] == cents:
+        conn.execute("DELETE FROM payment_allocations WHERE id=?", (allocation_id,))
+    else:
+        conn.execute(
+            "UPDATE payment_allocations SET amount_cents=amount_cents-? WHERE id=?",
+            (cents, allocation_id),
+        )

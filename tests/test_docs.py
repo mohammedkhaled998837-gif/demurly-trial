@@ -31,6 +31,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 DOCUMENTED_COMMANDS = (
     ("init",),
+    ("upgrade",),
     ("doctor",),
     ("health",),
     ("location", "add"),
@@ -59,6 +60,8 @@ DOCUMENTED_COMMANDS = (
     ("booking", "show"),
     ("booking", "free-days"),
     ("move", "record"),
+    ("move", "correct"),
+    ("move", "remove"),
     ("move", "list"),
     ("tariff", "add"),
     ("tariff", "revise"),

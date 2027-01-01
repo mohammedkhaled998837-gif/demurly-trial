@@ -34,10 +34,12 @@ def cheque_redeposits(db: Database, *, min_redeposits: int = 1) -> dict[str, Any
     )
     import json
 
+    presentations = []
     per_cheque: dict[int, dict[str, Any]] = {}
     for row in rows:
         cheque_id = int(row["cheque_id"])
         detail = json.loads(str(row["detail_json"]))
+        presentations.append({**dict(row), "day": detail.get("redeposited_on", row["ts"][:10])})
         entry = per_cheque.setdefault(
             cheque_id,
             {
@@ -62,8 +64,8 @@ def cheque_redeposits(db: Database, *, min_redeposits: int = 1) -> dict[str, Any
     cheques = [entry for entry in per_cheque.values() if int(entry["redeposits"]) >= min_redeposits]
     cheques.sort(key=lambda row: (-int(row["redeposits"]), -int(row["amount_cents"])))
     months = by_month(
-        cheques,
-        date_key="last_due_on",
+        [p for p in presentations if per_cheque[p["cheque_id"]]["redeposits"] >= min_redeposits],
+        date_key="day",
         count_key="cheques",
     )
     by_customer: dict[str, dict[str, Any]] = {}

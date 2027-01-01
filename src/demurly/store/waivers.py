@@ -11,7 +11,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from demurly.domain.dates import format_date, parse_date
+from demurly.domain.dates import event_date, format_date
 from demurly.store.db import utc_now
 from demurly.store.query import execute, fetch_all
 
@@ -35,7 +35,7 @@ def insert_waiver(
         """,
         {
             "period": period_id,
-            "waived": format_date(parse_date(waived_on, field="waived_on")),
+            "waived": format_date(event_date(waived_on, field="waived_on")),
             "amount": amount_cents,
             "reason": reason,
             "by": created_by,

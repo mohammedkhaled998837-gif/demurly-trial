@@ -28,7 +28,9 @@ def statement(
     only what happens to be open today. Without one it is the open account.
     """
     from demurly.store import billing, organisation
+    from demurly.store.money_days import APPLIED, CASH, check_window, movements
 
+    check_window(start_on, end_on)
     conn = db.connection
     customer = organisation.get_customer(conn, customer_code)
     day = parse_date(as_of, field="as_of")
@@ -43,12 +45,14 @@ def statement(
     outstanding_total = 0
     rows = billing.list_invoices(conn, customer_code=str(customer["code"]))
     for row in rows:
-        if row["status"] == InvoiceStatus.VOID.value:
+        if row["status"] == InvoiceStatus.VOID.value and (
+            not row["voided_on"] or row["voided_on"] <= as_of
+        ):
             continue
         issued = parse_date(row["issued_on"], field="issued_on")
         if window is not None and not (window[0] <= issued <= window[1]):
             continue
-        if window is None and issued > day:
+        if issued > day:
             continue
         terms = terms_as_of(conn, int(row["id"]), as_of=day.isoformat())
         paid = terms["paid_cents"]
@@ -79,7 +83,8 @@ def statement(
         late = max(0, days_between(parse_date(row["due_on"], field="due_on"), day))
         age_label = _age_label(late)
         buckets[age_label] = buckets.get(age_label, 0) + outstanding
-    credit = _credit_held(conn, int(customer["id"]))
+    entries = movements(conn, end=as_of, customer=customer_code)
+    credit = sum(r["cents"] for r in entries if r["event"] in CASH | APPLIED)
     hold = _standing_hold(conn, int(customer["id"]), day.isoformat())
     from demurly.domain.segment_policies import policy_for
 
@@ -150,6 +155,17 @@ def statement(
         "held_account": hold["held"],
         "hold_since": hold["since"],
         "hold_reason": hold["reason"],
+        "movements": [
+            {
+                "day": r["day"],
+                "event": r["event"],
+                "invoice": r["number"],
+                "amount": format_cents(r["cents"]),
+                "vat": format_cents(r["tax"]),
+            }
+            for r in entries
+            if (not start_on or r["day"] >= start_on) and (not end_on or r["day"] <= end_on)
+        ],
         "invoices": invoices,
     }
 
@@ -177,7 +193,7 @@ def _standing_hold(conn: Any, customer_id: int, as_of: str) -> dict[str, Any]:
     """Whether the account is stopped, and for how long, on the statement's day."""
     from demurly.store import credit_holds as holds_store
 
-    standing = holds_store.open_hold(conn, customer_id)
+    standing = holds_store.open_hold(conn, customer_id, as_of=as_of)
     if standing is None:
         return {"held": False, "since": None, "reason": ""}
     if str(standing["placed_on"]) > as_of:
@@ -232,20 +248,3 @@ def _standing_promises(conn: Any, *, customer_code: str, day: Any) -> list[dict[
         )
     out.sort(key=lambda item: item["promised_on"])
     return out
-
-
-def _credit_held(conn: Any, customer_id: int) -> int:
-    """Receipts of this customer that no invoice has claimed yet."""
-    row = conn.execute(
-        """
-        SELECT COALESCE(sum(p.amount_cents), 0)
-             - COALESCE((SELECT sum(a.amount_cents) FROM payment_allocations a
-                         JOIN payments p2 ON p2.id = a.payment_id
-                         WHERE p2.customer_id = :customer), 0) AS free
-        FROM payments p
-        WHERE p.customer_id = :customer
-          AND NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = p.id)
-        """,
-        {"customer": customer_id},
-    ).fetchone()
-    return max(0, int(row["free"])) if row is not None else 0

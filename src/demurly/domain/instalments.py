@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from demurly.domain.dates import add_days, days_between, format_date, parse_date
+from demurly.domain.dates import add_days, days_between, event_date, format_date, parse_date
 from demurly.domain.identifiers import require_text
 from demurly.domain.invoice_guards import require_live_invoice
 from demurly.domain.money import format_cents
@@ -162,7 +162,7 @@ def settle_instalment(
     money twice.
     """
     taker = require_text(actor, field="actor")
-    day = format_date(parse_date(settled_on, field="settled_on"))
+    day = format_date(event_date(settled_on, field="settled_on"))
     with db.transaction() as conn:
         instalment = plans_store.get_instalment(conn, instalment_id)
         if instalment["settled_on"] is not None:
@@ -225,7 +225,7 @@ def settle_from_payment(
     order they fell due, and only whole parts: a part half covered stays open
     rather than showing a settled amount the plan never agreed to.
     """
-    day = format_date(parse_date(paid_on, field="paid_on"))
+    day = format_date(event_date(paid_on, field="paid_on"))
     settled: list[int] = []
     remaining = amount_cents
     with db.transaction() as conn:

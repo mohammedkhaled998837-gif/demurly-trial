@@ -128,20 +128,25 @@ def write_offs(
     """
     conn = db.connection
     wanted = None if customer_code is None else customer_code.strip().upper()
+    from demurly.store.money_days import check_window
+
+    check_window(start_on, end_on)
     window = (
         None if start_on is None else parse_date(start_on, field="start_on").isoformat(),
         None if end_on is None else parse_date(end_on, field="end_on").isoformat(),
     )
     rows = conn.execute(
         """
-        SELECT v.number, cu.code AS customer_code, w.written_on, w.amount_cents,
+        SELECT v.number, cu.code AS customer_code, e.day AS written_on,-e.cents AS amount_cents,
                w.reason, w.created_by
-        FROM write_offs w
+        FROM money_events e JOIN main.write_offs w ON w.id=e.source_id
         JOIN invoices v ON v.id = w.invoice_id
         JOIN customers cu ON cu.id = v.customer_id
-        WHERE v.status <> 'void' AND w.reversed_on IS NULL
-        ORDER BY w.written_on DESC, w.id DESC
-        """
+        WHERE e.event IN ('write_off','write_off_reversal')
+            AND (:dated OR (e.event='write_off' AND w.reversed_on IS NULL))
+        ORDER BY e.day DESC, w.id DESC
+        """,
+        {"dated": bool(start_on or end_on)},
     ).fetchall()
     if wanted is not None:
         rows = [row for row in rows if str(row["customer_code"]).upper() == wanted]
@@ -262,13 +267,16 @@ def unapplied_credits(
         """
         SELECT p.id, cu.code AS customer_code, p.received_on, p.reference, p.method,
                p.amount_cents
-                 - COALESCE((SELECT SUM(a.amount_cents) FROM payment_allocations a
-                             WHERE a.payment_id = p.id), 0) AS remaining_cents
+                 - COALESCE((SELECT SUM(a.amount_cents) FROM allocation_history a
+                             WHERE a.payment_id = p.id AND a.applied_on<=:day AND
+                             (a.released_on IS NULL OR a.released_on>:day)), 0) AS remaining_cents
         FROM payments p
         JOIN customers cu ON cu.id = p.customer_id
-        WHERE NOT EXISTS (SELECT 1 FROM payment_reversals r WHERE r.payment_id = p.id)
+        WHERE p.received_on<=:day AND NOT EXISTS (SELECT 1 FROM payment_reversals r
+            WHERE r.payment_id = p.id AND r.reversed_on<=:day)
         ORDER BY p.received_on, p.id
-        """
+        """,
+        {"day": day.isoformat()},
     ).fetchall()
     wanted = None if customer_code is None else customer_code.strip().upper()
     aged = [
@@ -414,6 +422,8 @@ def credit_review(
         )
     with db.transaction() as conn:
         held = holds_store.open_hold_details(conn)
+        if wanted is not None:
+            held = {code: value for code, value in held.items() if code == wanted}
     codes = sorted(set(exposure_rows) | set(promised_rows) | set(ageing_rows) | set(held))
     rows: list[dict[str, Any]] = []
     for code in codes:

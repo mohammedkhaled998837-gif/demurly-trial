@@ -28,13 +28,13 @@ def invoice_terms_mix(db: Database) -> dict[str, Any]:
     rows = fetch_all(
         db.connection,
         """
-        SELECT cu.payment_terms_days AS terms,
-               count(DISTINCT cu.id) AS accounts,
+        SELECT coalesce(v.terms_days,cu.payment_terms_days) AS terms,
+               cu.id AS account,
                count(v.id) AS invoices,
                coalesce(sum(v.total_cents), 0) AS cents
         FROM customers cu
         LEFT JOIN invoices v ON v.customer_id = cu.id AND v.status <> 'void'
-        GROUP BY cu.payment_terms_days
+        GROUP BY terms,cu.id
         ORDER BY terms
         """,
         {},
@@ -51,7 +51,7 @@ def invoice_terms_mix(db: Database) -> dict[str, Any]:
         bands.append(
             {
                 "band": label,
-                "accounts": sum(int(row["accounts"]) for row in picked),
+                "accounts": len({row["account"] for row in picked}),
                 "invoices": sum(int(row["invoices"]) for row in picked),
                 "amount_cents": cents,
                 "amount": format_cents(cents),
@@ -62,7 +62,7 @@ def invoice_terms_mix(db: Database) -> dict[str, Any]:
         "bands": bands,
         "amount_cents": grand,
         "amount": format_cents(grand),
-        "accounts": sum(int(row["accounts"]) for row in rows),
+        "accounts": len({row["account"] for row in rows}),
     }
 
 

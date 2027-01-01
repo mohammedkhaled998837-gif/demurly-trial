@@ -24,6 +24,7 @@ from demurly.store import customer_tariffs, equipment, tariffs
 from demurly.store import moves as moves_store
 from demurly.store import stops as stops_store
 from demurly.store.db import Database
+from demurly.store.tariff_terms import CARRIER, CUSTOMER, terms_on
 
 
 @dataclass(frozen=True)
@@ -95,9 +96,8 @@ def find_window(
         container_id=container_id,
         booking_id=booking_id,
         kind=closing_kind,
-        after=opening["occurred_on"],
     )
-    if closing is None:
+    if closing is None or closing["occurred_on"] < opening["occurred_on"]:
         raise DemurlyError(
             ErrorCode.PERIOD_INCOMPLETE,
             f"the {opening_kind.value} on {opening['occurred_on']} has no {closing_kind.value} yet",
@@ -119,24 +119,40 @@ def resolve_tariffs(
     container: dict[str, Any],
     booking: dict[str, Any],
     kind: ChargeKind,
+    on: date,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """The carrier's published tariff plus the customer's negotiated override.
+
+    Both are read as they stood on the day the clock started, so a price agreed
+    today leaves the boxes already standing on the terms they arrived under.
 
     The carrier table must exist: it is the fallback every booking can be priced
     against and the row a charge period records. A negotiated tariff is optional
     and, when present, replaces the terms for this shipper only.
     """
-    carrier_tariff = tariffs.find_tariff(
+    day = on.isoformat()
+    carrier_tariff = terms_on(
         conn,
-        carrier_id=int(container["carrier_id"]),
-        container_type_id=int(container["type_id"]),
-        charge_kind=kind,
+        CARRIER,
+        tariffs.find_tariff(
+            conn,
+            carrier_id=int(container["carrier_id"]),
+            container_type_id=int(container["type_id"]),
+            charge_kind=kind,
+        ),
+        day,
     )
-    negotiated = customer_tariffs.find_customer_tariff(
+    negotiated = terms_on(
         conn,
-        customer_id=int(booking["customer_id"]),
-        container_type_id=int(container["type_id"]),
-        charge_kind=kind,
+        CUSTOMER,
+        customer_tariffs.find_customer_tariff(
+            conn,
+            customer_id=int(booking["customer_id"]),
+            container_type_id=int(container["type_id"]),
+            charge_kind=kind,
+            active_only=False,
+        ),
+        day,
     )
     if carrier_tariff is None:
         raise DemurlyError(
@@ -169,6 +185,7 @@ def price_window(
     booking: dict[str, Any],
     kind: ChargeKind,
     window: ClockWindow,
+    original: dict[str, Any] | None = None,
 ) -> Pricing:
     """Price a window somebody else located.
 
@@ -177,10 +194,18 @@ def price_window(
     after the window is the same arithmetic, which is why it lives here and not in
     two places that could drift apart.
     """
-    carrier_tariff, negotiated = resolve_tariffs(
-        conn, container=container, booking=booking, kind=kind
-    )
-    tariff = carrier_tariff if negotiated is None else negotiated
+    if original is None:
+        carrier_tariff, negotiated = resolve_tariffs(
+            conn, container=container, booking=booking, kind=kind, on=window.start_on
+        )
+        tariff = carrier_tariff if negotiated is None else negotiated
+    else:
+        tariff = original
+        negotiated = (
+            None
+            if original["customer_tariff_id"] is None
+            else {"id": original["customer_tariff_id"]}
+        )
     basis = DayBasis.parse(tariff["day_basis"], field="day_basis")
     holidays = holidays_for(conn, window.location_id) if basis is DayBasis.WORKING else frozenset()
     stops = [
@@ -198,7 +223,7 @@ def price_window(
     adjustment = equipment.free_days_adjustment(
         conn, booking_id=int(booking["id"]), charge_kind=kind.value
     )
-    free_days = max(0, int(tariff["free_days"]) + adjustment)
+    free_days = max(0, int(tariff["free_days"]) + (adjustment if original is None else 0))
     billable = max(0, elapsed - free_days)
     tiers = load_tiers(tariff["tiers_json"])
     amount = price_days(tiers, billable)

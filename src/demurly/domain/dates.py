@@ -1,6 +1,6 @@
-"""Calendar arithmetic for calibration intervals, due dates and ageing buckets.
+"""Calendar arithmetic for charge clocks, due dates and ageing buckets.
 
-Dates are calendar dates, never instants: an instrument is due on a day, and a
+Dates are calendar dates, never instants: a container leaves on a day, and a
 timezone shift must not move that day. Instants (audit timestamps) live in
 ``store.db`` as UTC with an explicit offset and are never mixed with these.
 """
@@ -17,7 +17,7 @@ ISO_DATE_LENGTH = 10
 def parse_date(raw: str, *, field: str) -> date:
     """Parse a strict ``YYYY-MM-DD`` date or refuse with the field name."""
     text = raw.strip()
-    if len(text) != ISO_DATE_LENGTH:
+    if len(text) != ISO_DATE_LENGTH or "W" in text.upper():
         raise DemurlyError(
             ErrorCode.INVALID_DATE,
             f"{field} must be an ISO date (YYYY-MM-DD); got {raw!r}",
@@ -72,3 +72,18 @@ def period_end(start: date, days: int) -> date:
 def overlapping(start: date, end: date, other_start: date, other_end: date) -> bool:
     """True when two inclusive date ranges share at least one day."""
     return start <= other_end and other_start <= end
+
+
+def event_date(raw: str, *, field: str) -> date:
+    """An actual event cannot be posted in advance."""
+    from demurly.store.db import now
+
+    day = parse_date(raw, field=field)
+    today = now().date()
+    if day > today:
+        raise DemurlyError(
+            ErrorCode.INVALID_DATE,
+            f"{field} {raw} is in the future. Use the actual day through {today}.",
+            field=field,
+        )
+    return day

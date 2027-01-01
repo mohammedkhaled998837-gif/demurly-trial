@@ -75,6 +75,12 @@ def tariff_add(
 @click.option("--basis", required=True, type=click.Choice([item.value for item in DayBasis]))
 @click.option("--tiers", "tiers_inline", default=None)
 @click.option("--tiers-file", type=click.Path(path_type=Path, exists=True), default=None)
+@click.option(
+    "--from",
+    "effective_on",
+    default=None,
+    help="First day of the new terms, today if left out. Earlier clocks keep the old ones.",
+)
 @click.option("--actor", required=True)
 @click.pass_obj
 def tariff_revise(
@@ -86,6 +92,7 @@ def tariff_revise(
     basis: str,
     tiers_inline: str | None,
     tiers_file: Path | None,
+    effective_on: str | None,
     actor: str,
 ) -> None:
     """Replace the terms of an existing tariff."""
@@ -98,6 +105,7 @@ def tariff_revise(
         free_days=free_days,
         day_basis=DayBasis.parse(basis, field="basis"),
         tiers=read_tiers(tiers_file, tiers_inline),
+        effective_on=effective_on,
     )
     emit(
         record,

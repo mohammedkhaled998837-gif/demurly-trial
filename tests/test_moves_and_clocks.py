@@ -202,6 +202,7 @@ def test_working_day_basis_skips_weekends_and_holidays(db: Database, world: Worl
         free_days=0,
         day_basis=DayBasis.WORKING,
         tiers=DEMURRAGE_TIERS,
+        effective_on="2026-01-01",
     )
     port = organisation.get_location(db.connection, world.port)
     register_holiday(

@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from demurly.domain.dates import format_date, parse_date
+from demurly.domain.dates import event_date, format_date
 from demurly.specs.enums import MoveKind
 from demurly.store.db import utc_now
 from demurly.store.query import execute, fetch_all, fetch_one, find_one
@@ -34,7 +34,7 @@ def insert_move(
             "booking": booking_id,
             "kind": kind.value,
             "location": location_id,
-            "occurred": format_date(parse_date(occurred_on, field="occurred_on")),
+            "occurred": format_date(event_date(occurred_on, field="occurred_on")),
             "note": note,
             "at": utc_now(),
         },
@@ -118,14 +118,14 @@ def get_move_by_id(conn: sqlite3.Connection, move_id: int) -> dict[str, Any]:
 
 
 def last_move(
-    conn: sqlite3.Connection, *, container_id: int, booking_id: int
+    conn: sqlite3.Connection, *, container_id: int, booking_id: int | None = None
 ) -> dict[str, Any] | None:
-    """The newest move recorded for a container on a booking."""
+    """The newest move recorded for a container, on any booking or on one."""
     return find_one(
         conn,
         """
         SELECT * FROM moves
-        WHERE container_id = :container AND booking_id = :booking
+        WHERE container_id = :container AND (:booking IS NULL OR booking_id = :booking)
         ORDER BY occurred_on DESC, id DESC
         LIMIT 1
         """,

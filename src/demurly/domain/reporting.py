@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date
 from typing import Any
 
 from demurly.domain.dates import days_between, format_date, parse_date
@@ -23,6 +23,15 @@ def revenue(
     by_kind: bool = False,
 ) -> dict[str, Any]:
     """Issued invoice totals per month, optionally for one customer, a window or a kind split."""
+    from demurly.store.money_days import check_window
+
+    check_window(start_on, end_on)
+    customer_code = customer_code.strip().upper() if customer_code else None
+    accounts = [
+        row
+        for row in _revenue_customers(db, start_on=start_on, end_on=end_on)
+        if customer_code is None or row["customer"] == customer_code
+    ]
     return {
         "months": [
             {
@@ -44,7 +53,7 @@ def revenue(
         "customer": customer_code,
         "window": [start_on, end_on] if start_on or end_on else None,
         "by_kind": by_kind,
-        "customers": _revenue_customers(db, start_on=start_on, end_on=end_on),
+        "customers": accounts,
         "by_segment": _roll_rows(
             db,
             [
@@ -53,7 +62,7 @@ def revenue(
                     "total_cents": int(row["amount_cents"]),
                     "invoices": int(row["invoices"]),
                 }
-                for row in _revenue_customers(db, start_on=start_on, end_on=end_on)
+                for row in accounts
             ],
             cents_keys=("total_cents",),
         ),
@@ -242,7 +251,9 @@ def _roll_rows(
 
 def today() -> date:
     """The operator's calendar date, used when a report has no explicit as-of."""
-    return datetime.now(timezone.utc).date()
+    from demurly.store.db import now
+
+    return now().date()
 
 
 def metrics(db: Database, *, as_of: str | None = None) -> dict[str, int]:
@@ -307,7 +318,11 @@ METRIC_HELP: dict[str, str] = {
 
 
 def revenue_by_carrier(
-    db: Database, *, start_on: str | None = None, end_on: str | None = None
+    db: Database,
+    *,
+    start_on: str | None = None,
+    end_on: str | None = None,
+    customer_code: str | None = None,
 ) -> list[dict[str, Any]]:
     """The billed money split by the carrier whose trade produced it.
 
@@ -322,19 +337,20 @@ def revenue_by_carrier(
         db.connection,
         """
         SELECT ca.code AS carrier, COUNT(DISTINCT v.id) AS invoices,
-               SUM(l.amount_cents) AS amount_cents
-        FROM invoice_lines l
-        JOIN invoices v ON v.id = l.invoice_id
-        JOIN charge_periods p ON p.id = l.period_id
+               SUM(v.amount_cents) AS amount_cents
+        FROM line_events v
+        JOIN charge_periods p ON p.id = v.period_id
         JOIN bookings b ON b.id = p.booking_id
         JOIN carriers ca ON ca.id = b.carrier_id
-        WHERE v.status <> 'void'
+        WHERE v.period_id IS NOT NULL AND (:customer IS NULL OR v.customer_id IN
+            (SELECT id FROM customers WHERE code=upper(:customer)))
           AND (:start_on IS NULL OR v.issued_on >= :start_on)
           AND (:end_on IS NULL OR v.issued_on <= :end_on)
         GROUP BY ca.code
         ORDER BY amount_cents DESC, ca.code
         """,
         {
+            "customer": customer_code,
             "start_on": None
             if start_on is None
             else parse_date(start_on, field="start_on").isoformat(),

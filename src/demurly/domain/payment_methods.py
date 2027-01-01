@@ -28,27 +28,18 @@ def payment_methods(
 ) -> dict[str, Any]:
     """Receipts per method for each of the last months, with each method's share.
 
-    A receipt that was reversed is not money the desk has, so it is left out of
-    every figure here: a method's share of a month has to be the share of what
-    stayed in the bank, not of what was typed at the counter.
+    A return reduces the method on its return day.
     """
+    from demurly.store.money_days import CASH, movements
+
     day = parse_date(as_of, field="as_of")
     wanted = None if customer_code is None else customer_code.strip().upper()
     windows = months_back(day, months)
-    sql = [
-        """
-        SELECT p.received_on, p.method, p.amount_cents, cu.code AS customer_code
-        FROM payments p
-        JOIN customers cu ON cu.id = p.customer_id
-        WHERE p.id NOT IN (SELECT payment_id FROM payment_reversals)
-        """
+    rows = [
+        {**r, "received_on": r["day"], "amount_cents": r["cents"], "customer_code": r["customer"]}
+        for r in movements(db.connection, end=as_of, customer=wanted)
+        if r["event"] in CASH
     ]
-    params: dict[str, Any] = {}
-    if wanted is not None:
-        sql.append("AND UPPER(cu.code) = :customer")
-        params["customer"] = wanted
-    sql.append("ORDER BY p.received_on, p.id")
-    rows = fetch_all(db.connection, " ".join(sql), params)
     by_month: dict[str, dict[str, int]] = {}
     by_method: dict[str, dict[str, Any]] = {}
     by_customer: dict[str, dict[str, Any]] = {}
@@ -102,6 +93,7 @@ def payment_methods(
             "share": _share(int(bucket["amount_cents"]), total_cents),
         }
         for bucket in by_method.values()
+        if bucket["amount_cents"]
     ]
     methods.sort(key=lambda row: -int(row["amount_cents"]))
     accounts = [
@@ -115,6 +107,7 @@ def payment_methods(
             else "",
         }
         for bucket in by_customer.values()
+        if bucket["amount_cents"]
     ]
     accounts.sort(key=lambda row: -int(row["amount_cents"]))
     segments_by_code = {

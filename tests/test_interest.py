@@ -53,13 +53,14 @@ def test_an_invoice_that_is_not_yet_due_accrues_nothing(db: Database, world: Wor
     assert payload["total_interest"] == "0.00"
 
 
-def test_a_void_invoice_accrues_nothing(db: Database, world: World) -> None:
+def test_interest_stops_at_the_void_day(db: Database, world: World) -> None:
     from demurly.domain.invoices import void_invoice
 
     invoice = _issued_invoice(db, world)
     void_invoice(db, actor="billing", number=invoice["number"], reason="raised twice")
     payload = interest.late_interest(db, as_of=_thirty_days_late(invoice), annual_rate_bp=1800)
-    assert payload["invoices"] == []
+    assert payload["total_interest"] == "0.44"
+    assert interest.late_interest(db, as_of="2027-01-01", annual_rate_bp=1800)["invoices"] == []
 
 
 def test_a_credited_invoice_accrues_on_the_rest(db: Database, world: World) -> None:

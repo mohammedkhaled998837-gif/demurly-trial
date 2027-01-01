@@ -32,6 +32,16 @@ def require_live_invoice(invoice: dict[str, Any], *, field: str = "number") -> N
         )
 
 
+def require_issued(invoice: dict[str, Any], day: str, *, option: str) -> None:
+    """Refuse an entry dated before the bill it belongs to existed."""
+    if day < invoice["issued_on"]:
+        raise DemurlyError(
+            ErrorCode.INVALID_DATE,
+            f"{invoice['number']} was issued on {invoice['issued_on']}, so nothing against it can "
+            f"be dated {day}. Use {option} {invoice['issued_on']} or later.",
+        )
+
+
 def require_within(remaining: int, cents: int, *, label: str, invoice: dict[str, Any]) -> None:
     """Refuse an amount larger than what the invoice still owes."""
     if cents > remaining:

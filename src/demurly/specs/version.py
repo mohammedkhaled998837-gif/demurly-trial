@@ -4,4 +4,4 @@
 check compares the two so a tag, a wheel and the runtime can never disagree.
 """
 
-__version__ = "0.46.125"
+__version__ = "0.47.0"

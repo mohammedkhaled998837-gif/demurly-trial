@@ -28,10 +28,11 @@ BALANCE_CENTS: str = f"{PAID_CENTS} + {CREDITED_CENTS} + {WRITTEN_OFF_CENTS}"
 # that counted this morning's receipt would be answering a different question
 # than the one it was asked, so the historical reports use these and bound the
 # rows they read by :as_of.
-PAID_CENTS_AS_OF: str = """COALESCE((SELECT sum(a.amount_cents) FROM payment_allocations a
+PAID_CENTS_AS_OF: str = """COALESCE((SELECT sum(a.amount_cents) FROM allocation_history a
                          JOIN payments pm ON pm.id = a.payment_id
                          WHERE a.invoice_id = v.id
-                           AND pm.received_on <= :as_of
+                           AND pm.received_on <= :as_of AND a.applied_on <= :as_of
+                           AND (a.released_on IS NULL OR a.released_on > :as_of)
                            AND a.payment_id NOT IN
                                (SELECT r.payment_id FROM payment_reversals r
                                 WHERE r.reversed_on <= :as_of)), 0)"""
@@ -77,3 +78,18 @@ OWED_BY_CUSTOMER: str = """COALESCE((SELECT SUM(v.total_cents)
 
 # The same question asked of the account a query is already standing on.
 OWED_BY_THIS_CUSTOMER: str = OWED_BY_CUSTOMER.replace(":customer_id", "cu.id")
+
+
+# A waiver reduces what the desk can invoice. Its face value survives a
+# correction even if the corrected charge is now smaller.
+PERIOD_AMOUNTS = """
+    WITH reductions AS (
+        SELECT period_id,amount_cents FROM period_waivers
+        UNION ALL SELECT period_id,waiver_cents FROM disputes WHERE status='upheld'
+    ), period_amounts AS (
+        SELECT p.*,max(0,p.amount_cents-coalesce(r.waived,0)) AS billable_cents
+        FROM charge_periods p LEFT JOIN (
+            SELECT period_id,sum(amount_cents) AS waived FROM reductions GROUP BY period_id
+        ) r ON r.period_id=p.id
+    )
+"""

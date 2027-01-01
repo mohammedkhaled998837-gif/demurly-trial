@@ -15,7 +15,7 @@ from typing import Any
 from demurly.domain.tariffs import parse_tiers, serialise_tiers, validate_free_days
 from demurly.specs.enums import ChargeKind, DayBasis
 from demurly.specs.errors import DemurlyError, ErrorCode
-from demurly.store import audit, customer_tariffs, equipment, organisation
+from demurly.store import audit, customer_tariffs, equipment, organisation, tariff_terms
 from demurly.store.db import Database
 
 
@@ -29,6 +29,7 @@ def register_customer_tariff(
     free_days: int,
     day_basis: DayBasis,
     tiers: list[dict[str, Any]],
+    effective_on: str | None = None,
 ) -> dict[str, Any]:
     """Validate and register the negotiated terms for one customer and type."""
     validated = parse_tiers(tiers)
@@ -44,6 +45,8 @@ def register_customer_tariff(
             day_basis=day_basis,
             tiers_json=serialise_tiers(validated),
         )
+        if effective_on is not None:
+            tariff_terms.keep_terms(conn, tariff_terms.CUSTOMER, tariff_id, effective_on, active=0)
         audit.record(
             conn,
             actor=actor,
@@ -70,6 +73,7 @@ def revise_customer_tariff(
     free_days: int,
     day_basis: DayBasis,
     tiers: list[dict[str, Any]],
+    effective_on: str | None = None,
 ) -> dict[str, Any]:
     """Replace the terms of a negotiated tariff that already exists."""
     validated = parse_tiers(tiers)
@@ -91,6 +95,9 @@ def revise_customer_tariff(
                 field="tariff",
             )
         validate_free_days(free_days)
+        since = tariff_terms.keep_terms(
+            conn, tariff_terms.CUSTOMER, int(tariff["id"]), effective_on
+        )
         conn.execute(
             """
             UPDATE customer_tariffs
@@ -115,9 +122,10 @@ def revise_customer_tariff(
                 "type": container_type["code"],
                 "kind": kind.value,
                 "free_days": free_days,
+                "from": since,
             },
         )
-        return customer_tariffs.get_customer_tariff(conn, int(tariff["id"]))
+        return {**customer_tariffs.get_customer_tariff(conn, int(tariff["id"])), "from": since}
 
 
 def retire_customer_tariff(
@@ -127,6 +135,7 @@ def retire_customer_tariff(
     customer_code: str,
     type_code: str,
     kind: ChargeKind,
+    effective_on: str | None = None,
 ) -> dict[str, Any]:
     """Retire negotiated terms so bookings fall back to the published table."""
     with db.transaction() as conn:
@@ -145,6 +154,9 @@ def retire_customer_tariff(
                 f"{container_type['code']} and {kind.value}",
                 field="tariff",
             )
+        since = tariff_terms.keep_terms(
+            conn, tariff_terms.CUSTOMER, int(tariff["id"]), effective_on
+        )
         customer_tariffs.set_customer_tariff_active(conn, tariff_id=int(tariff["id"]), active=False)
         audit.record(
             conn,
@@ -156,6 +168,7 @@ def retire_customer_tariff(
                 "customer": customer["code"],
                 "type": container_type["code"],
                 "kind": kind.value,
+                "from": since,
             },
         )
-        return customer_tariffs.get_customer_tariff(conn, int(tariff["id"]))
+        return {**customer_tariffs.get_customer_tariff(conn, int(tariff["id"])), "from": since}

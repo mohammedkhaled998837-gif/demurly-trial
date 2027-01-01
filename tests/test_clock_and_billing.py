@@ -664,6 +664,7 @@ def test_repricing_reprices_a_period_after_the_tariff_changed(db: Database, worl
         free_days=0,
         day_basis=DayBasis.CALENDAR,
         tiers=[{"from_day": 1, "to_day": None, "per_day_cents": 999}],
+        effective_on="2026-01-01",
     )
     view = reprice_period(db, actor="desk", period_id=int(period["id"]))
     assert int(view["period"]["amount_cents"]) == 999 * int(view["period"]["billable_days"])

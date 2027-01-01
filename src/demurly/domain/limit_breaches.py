@@ -9,7 +9,7 @@ from demurly.store.db import Database
 from demurly.store.query import fetch_all
 
 
-def limit_breaches(db: Database) -> dict[str, Any]:
+def limit_breaches(db: Database, *, customer_code: str | None = None) -> dict[str, Any]:
     """Each invoice that took an account past its limit on the day it went out.
 
     The limit is a decision the desk made about how much money it will carry for a
@@ -22,36 +22,24 @@ def limit_breaches(db: Database) -> dict[str, Any]:
         """
         SELECT v.id, v.number, v.issued_on, v.total_cents,
                cu.code AS customer_code, cu.name AS customer_name, cu.credit_limit_cents,
-               COALESCE((SELECT SUM(a.amount_cents) FROM payment_allocations a
-                         JOIN payments p ON p.id = a.payment_id
-                         WHERE a.invoice_id = v.id AND p.received_on <= v.issued_on
-                           AND p.id NOT IN (SELECT payment_id FROM payment_reversals)), 0)
-                   AS paid_at_issue,
-               COALESCE((SELECT SUM(c.amount_cents) FROM credit_notes c
-                         WHERE c.invoice_id = v.id AND c.reversed_on IS NULL
-                           AND c.issued_on <= v.issued_on), 0) AS credited_at_issue,
-               COALESCE((SELECT SUM(w.amount_cents) FROM write_offs w
-                         WHERE w.invoice_id = v.id AND w.reversed_on IS NULL
-                           AND w.written_on <= v.issued_on), 0) AS written_off_at_issue
+               (SELECT coalesce(sum(e.cents),0) FROM money_events e
+                WHERE e.customer_id=v.customer_id AND e.day<=v.issued_on AND
+                e.event IN ('invoice','void','credit_note','credit_reversal','receipt','return',
+                    'write_off','write_off_reversal')
+                AND (e.day<v.issued_on OR e.event!='invoice' OR e.invoice_id<=v.id)) AS balance
         FROM invoices v
         JOIN customers cu ON cu.id = v.customer_id
-        WHERE v.status <> 'void'
+        WHERE (:customer IS NULL OR cu.code=upper(:customer))
+          AND v.corrects IS NULL AND (v.status!='void' OR v.voided_on>v.issued_on)
         ORDER BY cu.code, v.issued_on, v.id
         """,
-        {},
+        {"customer": customer_code},
     )
-    running: dict[str, int] = {}
     breaches: list[dict[str, Any]] = []
     for row in rows:
         code = str(row["customer_code"])
         limit = int(row["credit_limit_cents"])
-        balance = running.get(code, 0) + (
-            int(row["total_cents"])
-            - int(row["paid_at_issue"])
-            - int(row["credited_at_issue"])
-            - int(row["written_off_at_issue"])
-        )
-        running[code] = balance
+        balance = int(row["balance"])
         if limit <= 0 or balance <= limit:
             continue
         breaches.append(

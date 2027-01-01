@@ -40,11 +40,13 @@ def bulk_statements(
             continue
         account = statement(db, customer_code=code, as_of=as_of, start_on=start_on, end_on=end_on)
         owing = int(account["outstanding_cents"])
-        if only_owing and owing == 0 and not account["invoices"]:
+        activity = account["movements"] if start_on or end_on else []
+        if only_owing and owing == 0 and not account["invoices"] and not activity:
             continue
         statements.append(
             {
                 "customer": code,
+                "movements": activity,
                 "name": account.get("name", ""),
                 "invoices": len(account["invoices"]),
                 "outstanding_cents": owing,

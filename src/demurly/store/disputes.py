@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from demurly.domain.dates import format_date, parse_date
+from demurly.domain.dates import event_date, format_date, parse_date
 from demurly.specs.enums import DisputeStatus
 from demurly.store.db import utc_now
 from demurly.store.query import execute, fetch_all, fetch_one, find_one
@@ -150,7 +150,7 @@ def decide_dispute(
         {
             "status": status.value,
             "waiver": waiver_cents,
-            "decided": format_date(parse_date(decided_on, field="decided_on")),
+            "decided": format_date(event_date(decided_on, field="decided_on")),
             "by": decided_by,
             "note": note,
             "id": dispute_id,

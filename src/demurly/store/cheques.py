@@ -124,6 +124,15 @@ def settle(
     note: str = "",
 ) -> None:
     """Stamp what became of a cheque and the day it happened."""
+    earliest = conn.execute("SELECT received_on FROM cheques WHERE id=?", (cheque_id,)).fetchone()
+    if earliest and settled_on < earliest[0]:
+        from demurly.specs.errors import DemurlyError, ErrorCode
+
+        raise DemurlyError(
+            ErrorCode.INVALID_DATE,
+            f"Cheque #{cheque_id} received {earliest[0]}. Use --on {earliest[0]} or later.",
+            field="on",
+        )
     execute(
         conn,
         """
@@ -206,7 +215,10 @@ def settled_cheques(
         """
         SELECT ch.id, ch.reference, ch.bank, ch.amount_cents, ch.due_on, ch.settled_on,
                ch.note, ch.replaced_by, cu.code AS customer_code
-        FROM cheques ch
+        FROM (SELECT id,reference,bank,amount_cents,due_on,settled_on,note,
+                     replaced_by,customer_id,status FROM cheques UNION ALL
+              SELECT id,reference,bank,amount_cents,due_on,settled_on,note,
+                     replaced_by,customer_id,status FROM cheque_history) ch
         JOIN customers cu ON cu.id = ch.customer_id
         WHERE ch.status = :status
         """

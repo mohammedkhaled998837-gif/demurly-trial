@@ -93,6 +93,10 @@ def record_payment(
         settled_parts = settle_from_payment(
             db, customer_id=customer_id, amount_cents=cents, paid_on=received_on
         )
+        conn.executemany(
+            "INSERT INTO settled_parts(payment_id,part_id,settled_on) VALUES(?,?,?)",
+            [(payment_id, part, received_on) for part in settled_parts["settled"]],
+        )
         # A promise the money has answered is kept in the same transaction, so the
         # desk never chases a customer who has already paid.
         from demurly.domain.promises import keep_from_payment
@@ -160,7 +164,11 @@ def _allocate(
         return remaining, 0
     applied = min(due, remaining)
     receipts.insert_allocation(
-        conn, payment_id=payment_id, invoice_id=int(invoice["id"]), amount_cents=applied
+        conn,
+        initial=True,
+        payment_id=payment_id,
+        invoice_id=int(invoice["id"]),
+        amount_cents=applied,
     )
     refresh_invoice_status(conn, int(invoice["id"]))
     return remaining - applied, applied
@@ -188,7 +196,22 @@ def reverse_payment(
                 f"payment #{payment_id} was already reversed",
                 field="payment",
             )
+        if reversed_on < payment["received_on"]:
+            raise DemurlyError(
+                ErrorCode.INVALID_DATE,
+                f"Payment #{payment_id} arrived on {payment['received_on']}. "
+                "Use payment reverse --reversed-on on or after receipt.",
+                field="reversed_on",
+            )
         allocations = receipts.allocations_for_payment(conn, payment_id)
+        conn.execute(
+            """UPDATE instalments SET settled_on=NULL WHERE id IN
+            (SELECT part_id FROM settled_parts WHERE payment_id=? AND reversed_on IS NULL)""",
+            (payment_id,),
+        )
+        conn.execute(
+            "UPDATE settled_parts SET reversed_on=? WHERE payment_id=?", (reversed_on, payment_id)
+        )
         receipts.insert_payment_reversal(
             conn,
             payment_id=payment_id,

@@ -151,7 +151,7 @@ def report_statements(
 
     payload = bulk_statements(
         runtime.open(),
-        as_of=as_of or today().isoformat(),
+        as_of=as_of or end_on or today().isoformat(),
         start_on=start_on,
         end_on=end_on,
         only_owing=not every_account,

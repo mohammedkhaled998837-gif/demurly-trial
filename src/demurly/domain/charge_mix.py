@@ -32,13 +32,12 @@ def charge_mix(
     rows = fetch_all(
         db.connection,
         """
-        SELECT v.issued_on, p.charge_kind AS kind, SUM(l.amount_cents) AS cents,
+        SELECT v.issued_on, p.charge_kind AS kind, SUM(v.amount_cents) AS cents,
                cu.code AS customer_code, cu.segment AS segment
-        FROM invoice_lines l
-        JOIN invoices v ON v.id = l.invoice_id
-        JOIN charge_periods p ON p.id = l.period_id
+        FROM line_events v
+        JOIN charge_periods p ON p.id = v.period_id
         JOIN customers cu ON cu.id = v.customer_id
-        WHERE v.status <> 'void' AND (:since IS NULL OR v.issued_on >= :since)
+        WHERE (:since IS NULL OR v.issued_on >= :since)
         GROUP BY v.issued_on, p.charge_kind, cu.code, cu.segment
         """,
         {"since": since},

@@ -22,15 +22,7 @@ def report_limit_breaches(runtime: Runtime, customer_code: str | None) -> None:
     """Invoices that took an account past the limit it was given."""
     from demurly.domain.limit_breaches import limit_breaches
 
-    payload = limit_breaches(runtime.open())
-    if customer_code:
-        wanted = customer_code.strip().upper()
-        payload["breaches"] = [
-            entry for entry in payload["breaches"] if str(entry["customer"]).upper() == wanted
-        ]
-        payload["customers"] = [
-            entry for entry in payload["customers"] if str(entry["customer"]).upper() == wanted
-        ]
+    payload = limit_breaches(runtime.open(), customer_code=customer_code)
     text = table(
         payload["breaches"],
         ["customer", "invoice", "issued_on", "limit", "balance", "over", "over_share"],

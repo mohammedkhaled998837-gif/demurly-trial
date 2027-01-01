@@ -43,7 +43,9 @@ def container_status_counts(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     )
 
 
-def unbilled_by_kind(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+def unbilled_by_kind(
+    conn: sqlite3.Connection, customer_code: str | None = None
+) -> list[dict[str, Any]]:
     """Unbilled money split by what kind of charge it is.
 
     Demurrage and detention go wrong for different reasons, so a month-end run that
@@ -52,18 +54,24 @@ def unbilled_by_kind(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """
     return fetch_all(
         conn,
-        """
+        fragments.compose(
+            fragments.PERIOD_AMOUNTS,
+            """
         SELECT p.charge_kind AS kind,
                count(*) AS periods,
-               sum(CASE WHEN p.status = 'closed' THEN p.amount_cents ELSE 0 END)
+               sum(CASE WHEN p.status = 'closed' THEN p.billable_cents ELSE 0 END)
                    AS unbilled_cents,
-               sum(CASE WHEN p.status = 'invoiced' THEN p.amount_cents ELSE 0 END)
+               sum(CASE WHEN p.status = 'invoiced' THEN p.billable_cents ELSE 0 END)
                    AS invoiced_cents
-        FROM charge_periods p
-        WHERE p.status <> 'void'
+        FROM period_amounts p
+        JOIN bookings b ON b.id=p.booking_id
+        JOIN customers c ON c.id=b.customer_id
+        WHERE p.status <> 'void' AND (:customer IS NULL OR c.code=:customer)
         GROUP BY p.charge_kind
         ORDER BY unbilled_cents DESC, p.charge_kind
         """,
+        ),
+        {"customer": customer_code},
     )
 
 
@@ -71,23 +79,26 @@ def period_totals_by_customer(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     """Billed and unbilled totals per customer."""
     return fetch_all(
         conn,
-        """
+        fragments.compose(
+            fragments.PERIOD_AMOUNTS,
+            """
         SELECT c.code AS customer_code,
                count(*) AS periods,
                sum(p.amount_cents) AS amount_cents,
-               sum(CASE WHEN p.status = 'invoiced' THEN p.amount_cents ELSE 0 END)
+               sum(CASE WHEN p.status = 'invoiced' THEN p.billable_cents ELSE 0 END)
                    AS invoiced_cents,
-               sum(CASE WHEN p.status = 'closed' THEN p.amount_cents ELSE 0 END)
+               sum(CASE WHEN p.status = 'closed' THEN p.billable_cents ELSE 0 END)
                    AS unbilled_cents,
-               sum(CASE WHEN p.status = 'waived' THEN p.amount_cents ELSE 0 END)
+               sum(p.amount_cents-p.billable_cents)
                    AS waived_cents
-        FROM charge_periods p
+        FROM period_amounts p
         JOIN bookings b ON b.id = p.booking_id
         JOIN customers c ON c.id = b.customer_id
         WHERE p.status <> 'void'
         GROUP BY c.code
         ORDER BY amount_cents DESC, c.code
         """,
+        ),
     )
 
 

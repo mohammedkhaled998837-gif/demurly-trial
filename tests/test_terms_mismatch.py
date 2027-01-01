@@ -29,10 +29,13 @@ def test_a_bill_on_its_terms_is_left_alone(db: Database, world: World) -> None:
     assert terms_mismatch(db)["count"] == 0
 
 
-def test_a_terms_change_leaves_the_old_bill_out_of_line(db: Database, world: World) -> None:
+def test_only_a_change_to_the_billed_due_date_is_a_mismatch(db: Database, world: World) -> None:
     """The terms moved after the bill, and the bill still carries the old promise."""
     _bill(db, world, terms=30)
     update_customer_terms(db, actor="setup", code=world.customer, payment_terms_days=45)
+    payload = terms_mismatch(db)
+    assert payload["count"] == 0
+    db.connection.execute("UPDATE invoices SET due_on='2026-02-08'")
     payload = terms_mismatch(db)
     assert payload["count"] == 1
     entry = payload["invoices"][0]

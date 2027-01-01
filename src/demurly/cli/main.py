@@ -41,7 +41,63 @@ class Runtime:
                 field="db",
             )
         if self._database is None:
+            from demurly.store.history import project
+            from demurly.store.money_days import check_window
+
+            ctx = click.get_current_context(silent=True)
+            params = ctx.params if ctx else {}
+            check_window(
+                params.get("start_on") or params.get("start_from"),
+                params.get("end_on") or params.get("start_to"),
+            )
             self._database = Database.open(self.db_path)
+            if self._database.upgrades:
+                click.echo(
+                    f"Upgraded to schema {self._database.schema_version}. "
+                    f'Upgrade command: demurly --db "{self.db_path}" upgrade',
+                    err=True,
+                )
+            conn = self._database.connection
+            unknown = conn.execute("""SELECT (SELECT count(*) FROM invoices WHERE status='void'
+                AND voided_on IS NULL)+(SELECT count(*) FROM payment_allocations
+                WHERE applied_on IS NULL)+(SELECT count(*) FROM cheque_history
+                WHERE settled_on IS NULL)+(SELECT count(*) FROM released_allocations
+                WHERE applied_on IS NULL)""").fetchone()[0]
+            if unknown:
+                click.echo(
+                    f"Missing audit dates for {unknown} money events. "
+                    "Undated events omitted from dated movements.",
+                    err=True,
+                )
+            if conn.execute("SELECT 1 FROM period_terms WHERE tiers_json IS NULL").fetchone():
+                click.echo(
+                    "Missing original tariff tiers after a legacy revision. "
+                    "Check the pre-revision backup before correcting those periods.",
+                    err=True,
+                )
+            if conn.execute("""SELECT 1 FROM invoices v WHERE v.status='void'
+                    AND NOT EXISTS (SELECT 1 FROM archived_lines WHERE invoice_id=v.id)
+                    """).fetchone():
+                click.echo(
+                    "Legacy void has no saved invoice lines. Only the header totals survive.",
+                    err=True,
+                )
+            if ctx and ctx.parent:
+                path = (ctx.parent.info_name, ctx.info_name)
+                if (
+                    path[0] in {"report", "export"}
+                    or path
+                    in {
+                        ("customer", "page"),
+                        ("booking", "show"),
+                        ("clock", "list"),
+                        ("plan", "show"),
+                    }
+                    or ctx.info_name == "statement"
+                ):
+                    day = params.get("as_of") or params.get("end_on") or params.get("start_to")
+                    if day:
+                        project(conn, day)
         return self._database
 
     def close(self) -> None:

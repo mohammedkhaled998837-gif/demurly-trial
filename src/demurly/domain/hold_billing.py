@@ -26,9 +26,9 @@ def hold_billing(db: Database) -> dict[str, Any]:
         FROM invoices v
         JOIN customers cu ON cu.id = v.customer_id
         JOIN credit_holds h ON h.customer_id = cu.id
-        WHERE v.status <> 'void'
+        WHERE (v.status <> 'void' OR v.voided_on>v.issued_on) AND v.corrects IS NULL
           AND v.issued_on >= h.placed_on
-          AND (h.released_on IS NULL OR v.issued_on <= h.released_on)
+          AND (h.released_on IS NULL OR v.issued_on < h.released_on)
         ORDER BY v.issued_on DESC, v.number
         """,
         {},

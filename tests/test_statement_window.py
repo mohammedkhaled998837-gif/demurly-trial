@@ -59,7 +59,7 @@ def test_the_window_statement_carries_settled_invoices_too(db: Database, world: 
     assert window["window"] == ["2026-01-01", "2026-01-31"]
 
 
-def test_a_void_invoice_stays_out_of_the_window(db: Database, world: World) -> None:
+def test_a_later_void_keeps_the_invoice_in_the_earlier_window(db: Database, world: World) -> None:
     ship(db, world)
     invoice = _invoice(db, world, "2026-01-24", ChargeKind.DEMURRAGE)
     void_invoice(db, actor="billing", number=invoice["number"], reason="raised twice")
@@ -70,7 +70,8 @@ def test_a_void_invoice_stays_out_of_the_window(db: Database, world: World) -> N
         start_on="2026-01-01",
         end_on="2026-01-31",
     )
-    assert window["invoices"] == []
+    assert [r["number"] for r in window["invoices"]] == [invoice["number"]]
+    assert window["outstanding"] == "30.00"
 
 
 def test_the_window_statement_exports_as_csv(db: Database, world: World, tmp_path: Path) -> None:
