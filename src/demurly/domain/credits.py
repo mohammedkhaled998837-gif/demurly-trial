@@ -6,6 +6,7 @@ credit onto the invoice without recording a second receipt.
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
 from demurly.domain.invoice_guards import positive_cents
@@ -15,6 +16,27 @@ from demurly.specs.enums import InvoiceStatus
 from demurly.specs.errors import DemurlyError, ErrorCode
 from demurly.store import audit, billing, invoice_balances, receipts
 from demurly.store.db import Database
+from demurly.store.money_days import movements, on_account
+
+
+def unused_money(conn: sqlite3.Connection, *, as_of: str, owing: set[str]) -> list[dict[str, Any]]:
+    """The customers among ``owing`` whose own money lies with the desk, and how to use it.
+
+    A customer who paid a bill that was later corrected owes the new bill and holds the
+    credit of the old one. A reminder that names only the first asks for money the desk
+    already has.
+    """
+    held = on_account(movements(conn, end=as_of))
+    return [
+        {
+            "customer": code,
+            "on_account": format_cents(held[code]),
+            "on_account_cents": held[code],
+            "command": f"payment settle --customer {code} --actor CLERK",
+        }
+        for code in sorted(owing)
+        if held.get(code, 0) > 0
+    ]
 
 
 def apply_credit(

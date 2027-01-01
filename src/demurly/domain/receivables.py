@@ -65,6 +65,7 @@ def ageing(
     rows = reports.open_invoices_with_paid(db.connection, as_of=day.isoformat())
     wanted = None if customer_code is None else customer_code.strip().upper()
     buckets: dict[str, dict[str, int]] = {}
+    bills: list[tuple[str, int, int]] = []
     for row in rows:
         outstanding = outstanding_cents(row)
         if outstanding <= 0:
@@ -76,6 +77,7 @@ def ageing(
             continue
         bucket = buckets.setdefault(customer, {name: 0 for name, _, _ in bands})
         bucket[label] += outstanding
+        bills.append((customer, outstanding, late))
         bucket["total"] = bucket.get("total", 0) + outstanding
     result = []
     for customer in sorted(buckets):
@@ -91,10 +93,11 @@ def ageing(
                 "total_cents": entry.get("total", 0),
             }
         )
+    shown = {row["customer_code"] for row in result}
     return {
         "as_of": format_date(day),
         "min_amount": format_cents(min_amount_cents),
-        "provision": _provision_overlay(result, bands),
+        "provision": _provision_overlay([bill for bill in bills if bill[0] in shown]),
         "buckets": [name for name, _, _ in bands],
         "customers": result,
         "segments": _segment_rows(db, result, bands),
@@ -130,40 +133,21 @@ def _segment_rows(
     return rows
 
 
-def _provision_overlay(
-    customers: list[dict[str, Any]], bands: tuple[tuple[str, int, int], ...]
-) -> dict[str, Any]:
-    """The doubtful-debt allowance the same buckets support, beside the ageing.
+def _provision_overlay(bills: list[tuple[str, int, int]]) -> dict[str, Any]:
+    """The doubtful-debt allowance for the same bills, beside the ageing.
 
-    The ageing says how late the money is; the allowance says what that lateness
-    is worth. They belong on one page because the second is only an argument about
-    the first, and a controller reading the buckets should not have to run another
-    report to see the number that follows from them.
+    The ageing says how late the money is; the allowance says what that lateness is
+    worth. It is the table ``report provision`` prints, with its own bands and rates,
+    so asking the ageing for other boundaries does not change what the desk expects
+    to lose.
     """
-    from demurly.domain.provision import bucket_shares
+    from demurly.domain.provision import allowance, bucket_rows
 
-    shares = bucket_shares()
-    total_balance = 0
-    total_provision = 0
-    rows = []
-    for name, _low, _high in bands:
-        share = shares.get(name, 0.0)
-        balance = sum(int(row.get(name + "_cents", 0)) for row in customers)
-        amount = round(balance * share / 100)
-        total_balance += balance
-        total_provision += amount
-        rows.append(
-            {
-                "bucket": name,
-                "rate_pct": share,
-                "balance": format_cents(balance),
-                "provision": format_cents(amount),
-            }
-        )
+    rows = bucket_rows(allowance(bills))
     return {
         "buckets": rows,
-        "balance": format_cents(total_balance),
-        "provision": format_cents(total_provision),
+        "balance": format_cents(sum(int(row["balance_cents"]) for row in rows)),
+        "provision": format_cents(sum(int(row["provision_cents"]) for row in rows)),
     }
 
 

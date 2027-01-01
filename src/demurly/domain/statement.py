@@ -9,6 +9,7 @@ from demurly.domain.balances import outstanding_cents, terms_as_of
 from demurly.domain.dates import days_between, format_date, parse_date
 from demurly.domain.held import held
 from demurly.domain.money import format_cents
+from demurly.domain.provision import allowance, bucket_rows
 from demurly.specs.enums import InvoiceStatus
 from demurly.store.db import Database
 
@@ -28,7 +29,7 @@ def statement(
     only what happens to be open today. Without one it is the open account.
     """
     from demurly.store import billing, organisation
-    from demurly.store.money_days import APPLIED, CASH, check_window, movements
+    from demurly.store.money_days import check_window, movements, on_account
 
     check_window(start_on, end_on)
     conn = db.connection
@@ -42,6 +43,7 @@ def statement(
         )
     invoices = []
     buckets: dict[str, int] = {}
+    bills: list[tuple[str, int, int]] = []
     outstanding_total = 0
     rows = billing.list_invoices(conn, customer_code=str(customer["code"]))
     for row in rows:
@@ -83,12 +85,18 @@ def statement(
         late = max(0, days_between(parse_date(row["due_on"], field="due_on"), day))
         age_label = _age_label(late)
         buckets[age_label] = buckets.get(age_label, 0) + outstanding
+        if outstanding > 0:
+            bills.append((str(customer["code"]), outstanding, late))
     entries = movements(conn, end=as_of, customer=customer_code)
-    credit = sum(r["cents"] for r in entries if r["event"] in CASH | APPLIED)
+    credit = on_account(entries).get(str(customer["code"]), 0)
     hold = _standing_hold(conn, int(customer["id"]), day.isoformat())
     from demurly.domain.segment_policies import policy_for
 
     policy = policy_for(conn, str(customer["segment"] or ""))
+    # What the desk expects to lose on this account, as ``report provision`` has it: a
+    # customer asking for terms is asking about this number whether or not anyone
+    # says it out loud.
+    expected_loss = sum(int(row["provision_cents"]) for row in bucket_rows(allowance(bills)))
     frozen = held(db, as_of=day.isoformat(), customer_code=str(customer["code"]))
     promised = _standing_promises(conn, customer_code=str(customer["code"]), day=day)
     plans = _plans_for(db, customer_code=str(customer["code"]), day=day.isoformat())
@@ -107,11 +115,8 @@ def statement(
         "ageing": [
             {"bucket": label, "amount": format_cents(buckets.get(label, 0))} for label in AGE_LABELS
         ],
-        # What the desk expects to lose on this account, on the same bands: a
-        # customer asking for terms is asking about this number whether or not
-        # anyone says it out loud.
-        "provision_cents": _provision_for(buckets),
-        "provision": format_cents(_provision_for(buckets)),
+        "provision_cents": expected_loss,
+        "provision": format_cents(expected_loss),
         # Money the customer is holding with the desk is theirs, so the statement
         # shows it beside what they owe rather than quietly netting it off.
         "credit_cents": credit,
@@ -203,14 +208,6 @@ def _standing_hold(conn: Any, customer_id: int, as_of: str) -> dict[str, Any]:
         "since": standing["placed_on"],
         "reason": standing["reason"],
     }
-
-
-def _provision_for(buckets: dict[str, int]) -> int:
-    """The allowance this customer's own ageing supports."""
-    from demurly.domain.provision import bucket_shares
-
-    shares = bucket_shares()
-    return sum(round(amount * shares.get(label, 0.0) / 100) for label, amount in buckets.items())
 
 
 def _age_label(days_late: int) -> str:

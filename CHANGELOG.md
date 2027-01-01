@@ -27,6 +27,13 @@ Keep a Changelog and the project uses semantic versioning.
 - Actual moves and money entries reject future dates. Previews, promises and plans remain available. Reversed date ranges and duplicate receipt references are refused.
 - The test desk starts on a fixed UTC day and runs the README quick start against a new file.
 
+- The month-end pack counts a charge in the month its clock closed. Before, one that began in November and closed in December was in neither pack.
+- `move correct` on the first day of a clock prices it on the terms of the real day, billed or not. Before, it kept the price of the wrong day.
+- `report provision`, the month-end pack, `report ageing`, `statement` and the credit review give one allowance for doubtful debts, rounded once per customer and bucket. A bill that is not due yet counts in the first bucket.
+- `tariff list` and `tariff negotiated` show the price in force and every price agreed ahead, each with its first and last day. `--all` adds the ones that are over.
+- `report dunning`, `report call-list` and `report overdue` show the money a customer already has on account, with the command that uses it.
+- Reversing the receipt of a cheque that had cleared marks the cheque as returned in every cheque report, and `cheque bounce` names that command.
+- The same credit note typed twice (bill, day, amount and reason) is refused unless `--again` says that it is another one.
 - `clock show` displays the stored terms, including negotiated rates. A voided period keeps its identity when the corrected opening day changes. `invoice run` leaves later returns for the next run and the monthly pack reports disputed waivers by decision day.
 - `report statements` and `export statement` include windows with only adjustments. `export pack` lists dated movements. The credit review and call list keep other accounts' holds out of a customer selection.
 - Receipts dated before their invoices remain deposits until issue. A return reopens instalments that receipt settled. A bank reference can be reused from its return day. A redeposit keeps the earlier bounce and counts the original cheque once. Prior statements keep the original cheque note. A later full waiver leaves earlier unbilled registers unchanged.

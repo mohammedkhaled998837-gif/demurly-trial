@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from demurly.domain.credits import unused_money
 from demurly.domain.dates import days_between, format_date, parse_date
 from demurly.domain.exposure import overdue
 from demurly.domain.money import format_cents
@@ -154,8 +155,15 @@ def dunning(
     counts: dict[str, int] = {}
     for row in rows:
         counts[str(row["action"])] = counts.get(str(row["action"]), 0) + 1
+    unused = unused_money(
+        db.connection, as_of=day.isoformat(), owing={str(row["customer"]) for row in rows}
+    )
+    held = {row["customer"]: row["on_account"] for row in unused}
+    for row in rows:
+        row["on_account"] = held.get(row["customer"], format_cents(0))
     return {
         "as_of": format_date(day),
+        "on_account": unused,
         "min_days": min_days,
         "quiet_days": quiet_days,
         "customer": wanted,

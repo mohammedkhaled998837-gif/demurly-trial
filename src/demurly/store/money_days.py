@@ -24,6 +24,16 @@ def check_window(start: str | None, end: str | None) -> None:
         )
 
 
+def on_account(entries: list[dict[str, Any]]) -> dict[str, int]:
+    """Cents each customer had with the desk that no bill had taken, from the movements."""
+    held: dict[str, int] = {}
+    for entry in entries:
+        if entry["event"] in CASH | APPLIED:
+            code = str(entry["customer"])
+            held[code] = held.get(code, 0) + int(entry["cents"])
+    return held
+
+
 def movements(
     conn: sqlite3.Connection,
     *,

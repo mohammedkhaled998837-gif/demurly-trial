@@ -41,7 +41,7 @@ def cheque_flow(
         code = row["customer_code"]
         received = row["received_on"]
         amount = abs(item["cents"])
-        entering = item["event"] in {"cheque", "cheque_redeposited"}
+        entering = item["event"] in {"cheque", "cheque_redeposited", "cheque_returned"}
         opening = since is not None and item["day"] < since
         bank = _bank(str(row["bank"] or ""))
         bank_row = banks.setdefault(
@@ -79,7 +79,7 @@ def cheque_flow(
             },
         )
         status = item["event"].removeprefix("cheque_")
-        if status in {"cheque", "redeposited"}:
+        if status in {"cheque", "redeposited", "returned"}:
             status = "held"
         else:
             month["held"] -= 1

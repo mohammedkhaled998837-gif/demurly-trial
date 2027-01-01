@@ -543,9 +543,10 @@ MIGRATIONS: Final[tuple[Migration, ...]] = (
                     FROM cheques
                 UNION ALL SELECT settled_on,'cheque_'||status,customer_id,NULL,NULL,
                     -amount_cents,0,0,id FROM cheques WHERE settled_on IS NOT NULL
-                UNION ALL SELECT settled_on,'cheque_bounced',customer_id,NULL,NULL,
+                UNION ALL SELECT settled_on,'cheque_'||status,customer_id,NULL,NULL,
                     -amount_cents,0,0,id FROM cheque_history
-                UNION ALL SELECT redeposited_on,'cheque_redeposited',customer_id,NULL,NULL,
+                UNION ALL SELECT redeposited_on,CASE status WHEN 'cleared'
+                    THEN 'cheque_returned' ELSE 'cheque_redeposited' END,customer_id,NULL,NULL,
                     amount_cents,0,0,id FROM cheque_history
                 UNION ALL SELECT i.settled_on,'instalment',v.customer_id,v.id,NULL,
                     i.amount_cents,0,0,i.id FROM instalments i

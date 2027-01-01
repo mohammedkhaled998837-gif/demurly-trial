@@ -100,8 +100,8 @@ def find_tariff(
     )
 
 
-def list_tariffs(conn: sqlite3.Connection, *, active_only: bool = True) -> list[dict[str, Any]]:
-    """Tariffs with their carrier and type codes."""
+def list_tariffs(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Every tariff with its newest terms and its carrier and type codes."""
     return fetch_all(
         conn,
         """
@@ -109,8 +109,7 @@ def list_tariffs(conn: sqlite3.Connection, *, active_only: bool = True) -> list[
         FROM tariffs t
         JOIN carriers k ON k.id = t.carrier_id
         JOIN container_types c ON c.id = t.container_type_id
-        WHERE (:active_only = 0 OR t.active = 1)
         ORDER BY k.code, c.code, t.charge_kind
         """,
-        {"active_only": 1 if active_only else 0},
+        {},
     )

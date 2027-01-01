@@ -20,7 +20,7 @@ from demurly.domain.negotiated import (
     revise_customer_tariff,
 )
 from demurly.specs.enums import ChargeKind, DayBasis
-from demurly.store import customer_tariffs
+from demurly.store import customer_tariffs, tariff_terms
 
 
 @click.command("negotiate")
@@ -155,12 +155,16 @@ def tariff_retire(
 
 
 @click.command("negotiated")
-@click.option("--all", "include_inactive", is_flag=True)
+@click.option("--all", "everything", is_flag=True, help="Also prices that are over.")
 @click.pass_obj
-def tariff_negotiated(runtime: Runtime, include_inactive: bool) -> None:
-    """List negotiated customer tariffs."""
-    rows = customer_tariffs.list_customer_tariffs(
-        runtime.open().connection, active_only=not include_inactive
+def tariff_negotiated(runtime: Runtime, everything: bool) -> None:
+    """Today's negotiated tariffs and the ones agreed ahead, each with the days it counts."""
+    conn = runtime.open().connection
+    rows = tariff_terms.price_list(
+        conn,
+        tariff_terms.CUSTOMER,
+        customer_tariffs.list_customer_tariffs(conn),
+        everything=everything,
     )
     emit(
         rows,
@@ -172,9 +176,11 @@ def tariff_negotiated(runtime: Runtime, include_inactive: bool) -> None:
                 "customer_code",
                 "type_code",
                 "charge_kind",
+                "status",
+                "valid_from",
+                "valid_to",
                 "free_days",
                 "day_basis",
-                "active",
                 "tiers_json",
             ],
         ),

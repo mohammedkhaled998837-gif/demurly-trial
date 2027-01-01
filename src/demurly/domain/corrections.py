@@ -6,13 +6,14 @@ import sqlite3
 from datetime import date
 from typing import Any
 
-from demurly.domain.clock import find_window, price_window
+from demurly.domain.clock import ClockWindow, find_window, price_window, resolve_tariffs
 from demurly.domain.containers import normalise_container_number
 from demurly.domain.dates import event_date
 from demurly.domain.identifiers import require_text
 from demurly.domain.invoice_reads import next_invoice_number
 from demurly.domain.money import apply_basis_points, format_cents
 from demurly.domain.payments import refresh_invoice_status
+from demurly.domain.period_admin import remember_terms
 from demurly.specs.enums import ChargeKind
 from demurly.specs.errors import DemurlyError, ErrorCode
 from demurly.store import audit, billing, equipment, periods, receipts, waivers
@@ -151,13 +152,11 @@ def _correct_period(
     window = find_window(
         conn, container_id=p["container_id"], booking_id=p["booking_id"], kind=kind
     )
+    container = equipment.get_container(conn, move["number"])
+    booking = equipment.get_booking(conn, move["code"])
+    terms = _terms_for(conn, p, container=container, booking=booking, kind=kind, window=window)
     price = price_window(
-        conn,
-        container=equipment.get_container(conn, move["number"]),
-        booking=equipment.get_booking(conn, move["code"]),
-        kind=kind,
-        window=window,
-        original=p,
+        conn, container=container, booking=booking, kind=kind, window=window, original=terms
     )
     goodwill = waivers.waived_cents_for_period(conn, pid)
     claims = list(
@@ -186,9 +185,11 @@ def _correct_period(
         result.update(_adjust(conn, bill, after - before, day, actor, reason, pid))
     periods.remember_period(conn, pid)
     conn.execute(
-        """UPDATE charge_periods SET start_on=?,end_on=?,elapsed_days=?,
-        billable_days=?,amount_cents=?,status=?,computed_at=? WHERE id=?""",
+        """UPDATE charge_periods SET customer_tariff_id=?,free_days=?,start_on=?,end_on=?,
+        elapsed_days=?,billable_days=?,amount_cents=?,status=?,computed_at=? WHERE id=?""",
         (
+            price.customer_tariff_id,
+            price.free_days,
             window.start_on.isoformat(),
             window.end_on.isoformat(),
             price.elapsed_days,
@@ -199,7 +200,50 @@ def _correct_period(
             pid,
         ),
     )
+    remember_terms(conn, pid, price)
     return {**result, "status": status}
+
+
+def _terms_for(
+    conn: sqlite3.Connection,
+    p: dict[str, Any],
+    *,
+    container: dict[str, Any],
+    booking: dict[str, Any],
+    kind: ChargeKind,
+    window: ClockWindow,
+) -> dict[str, Any]:
+    """The terms the corrected clock is priced on: those of the day it really started.
+
+    A clock whose first day didn't move keeps the terms it was priced on, and so does
+    one that moved without crossing a change of price. Across a change it takes the
+    terms of the real day, with the free days the booking had already been granted.
+    """
+    started = date.fromisoformat(p["start_on"])
+    if window.start_on == started:
+        return p
+
+    def on(day: date) -> dict[str, Any]:
+        carrier, own = resolve_tariffs(
+            conn, container=container, booking=booking, kind=kind, on=day
+        )
+        return {**(own or carrier), "customer_tariff_id": None if own is None else own["id"]}
+
+    def same(one: dict[str, Any], other: dict[str, Any]) -> bool:
+        keys = ("customer_tariff_id", "day_basis", "tiers_json")
+        return all(one[key] == other[key] for key in keys)
+
+    before, real = on(started), on(window.start_on)
+    if same(before, real) and before["free_days"] == real["free_days"]:
+        return p
+    granted = (
+        int(p["free_days"]) - int(before["free_days"])
+        if same(p, before)
+        else equipment.free_days_adjustment(
+            conn, booking_id=int(booking["id"]), charge_kind=kind.value
+        )
+    )
+    return {**p, **real, "free_days": max(0, int(real["free_days"]) + granted)}
 
 
 def _adjust(

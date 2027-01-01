@@ -8,6 +8,7 @@ from conftest import World, ship
 from demurly.domain import receivables
 from demurly.domain.invoices import create_invoice
 from demurly.domain.period_admin import compute_period
+from demurly.domain.provision import provision
 from demurly.specs.enums import ChargeKind
 from demurly.specs.errors import DemurlyError, ErrorCode
 from demurly.store.db import Database
@@ -351,8 +352,9 @@ def test_the_ageing_carries_the_allowance_the_buckets_support(db: Database, worl
     payload = receivables.ageing(db, as_of="2026-03-01")
     overlay = payload["provision"]
     assert overlay["balance"] == "30.00"
-    assert overlay["buckets"][0]["bucket"] == "current"
-    assert overlay["provision"] != ""
+    alone = provision(db, as_of="2026-03-01")
+    assert overlay["buckets"] == alone["buckets"]
+    assert overlay["provision"] == alone["provision"] == "0.30"
 
 
 def test_a_thresholded_ageing_provisions_only_what_it_shows(db: Database, world: World) -> None:

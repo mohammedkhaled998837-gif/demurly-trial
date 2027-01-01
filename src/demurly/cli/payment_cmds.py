@@ -90,10 +90,13 @@ def payment_reverse(
         runtime.open(), actor=actor, payment_id=payment_id, reversed_on=reversed_on, reason=reason
     )
     released = ", ".join(result["released_invoices"]) or "none"
+    text = f"payment\t{payment_id}\treversed\nreleased\t{released}"
+    if result["cheque_returned"] is not None:
+        text += f"\ncheque\t{result['cheque_returned']}\tbounced"
     emit(
         result,
         as_json=runtime.as_json,
-        text=f"payment\t{payment_id}\treversed\nreleased\t{released}",
+        text=text,
     )
 
 

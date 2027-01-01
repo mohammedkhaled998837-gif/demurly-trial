@@ -14,7 +14,7 @@ from demurly.domain.invoice_guards import (
 from demurly.domain.invoices import invoice_view
 from demurly.domain.payments import refresh_invoice_status
 from demurly.specs.errors import DemurlyError, ErrorCode
-from demurly.store import audit, billing, receipts
+from demurly.store import adjustments, audit, billing, receipts
 from demurly.store.db import Database
 
 
@@ -26,8 +26,13 @@ def credit_invoice(
     issued_on: str,
     amount: str,
     reason: str,
+    again: bool = False,
 ) -> dict[str, Any]:
-    """Raise a credit note against an invoice, never beyond what it still owes."""
+    """Raise a credit note against an invoice, never beyond what it still owes.
+
+    The same bill, day, amount and reason a second time is usually the same note typed
+    twice, so it is refused unless ``again`` says that it is really another one.
+    """
     cents = positive_cents(amount, label="a credit note")
     with db.transaction() as conn:
         invoice = billing.get_invoice(conn, number)
@@ -37,6 +42,20 @@ def credit_invoice(
         remaining = int(invoice["total_cents"]) - settled
         require_within(remaining, cents, label="credit", invoice=invoice)
         justification = require_text(reason, field="reason", limit=500)
+        twin = adjustments.standing_twin(
+            conn,
+            invoice_id=int(invoice["id"]),
+            issued_on=issued_on,
+            amount_cents=cents,
+            reason=justification,
+        )
+        if twin is not None and not again:
+            raise DemurlyError(
+                ErrorCode.DUPLICATE,
+                f"credit note #{twin} on {invoice['number']} already has this day, amount "
+                "and reason. Add --again if it is another one.",
+                field="again",
+            )
         receipts.insert_credit_note(
             conn,
             invoice_id=int(invoice["id"]),

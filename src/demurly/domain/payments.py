@@ -14,7 +14,7 @@ from demurly.domain.identifiers import require_text
 from demurly.domain.money import format_cents, parse_cents
 from demurly.specs.enums import InvoiceStatus, PaymentMethod
 from demurly.specs.errors import DemurlyError, ErrorCode
-from demurly.store import audit, billing, invoice_balances, organisation, receipts
+from demurly.store import audit, billing, cheques, invoice_balances, organisation, receipts
 from demurly.store.db import Database
 
 
@@ -221,6 +221,18 @@ def reverse_payment(
         )
         for allocation in allocations:
             refresh_invoice_status(conn, int(allocation["invoice_id"]))
+        cheque = cheques.return_cleared(
+            conn, payment=payment, returned_on=reversed_on, reason=reason
+        )
+        if cheque is not None:
+            audit.record(
+                conn,
+                actor=actor,
+                action="cheque.bounced",
+                entity="customer",
+                entity_id=int(payment["customer_id"]),
+                detail={"cheque": cheque, "reason": reason, "on": reversed_on},
+            )
         audit.record(
             conn,
             actor=actor,
@@ -237,6 +249,7 @@ def reverse_payment(
         return {
             "payment": receipts.get_payment(conn, payment_id),
             "reversal": receipts.reversal_for(conn, payment_id),
+            "cheque_returned": cheque,
             "released_invoices": [row["invoice_number"] for row in allocations],
         }
 

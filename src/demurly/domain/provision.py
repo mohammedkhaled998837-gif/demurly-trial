@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 from demurly.domain.balances import outstanding_cents
@@ -16,6 +17,52 @@ from demurly.store.query import fetch_all
 # The share of each ageing bucket a desk expects to lose. Conservative on purpose:
 # a provision that flatters the book is the one an auditor writes back.
 DEFAULT_RATES = (1.0, 5.0, 20.0, 50.0)
+
+Allowance = dict[str, dict[str, dict[str, int]]]
+
+
+def allowance(
+    bills: Iterable[tuple[str, int, int]], shares: tuple[float, ...] = DEFAULT_RATES
+) -> Allowance:
+    """What the desk expects to lose, per customer and bucket.
+
+    ``bills`` holds the customer, the cents owed and the days past due. A bill that is
+    not due yet sits in the first bucket, because some of it will not be paid either.
+    The money is rounded once per customer and bucket, so customers, buckets, segments
+    and every report that shows the allowance add up to the same total.
+    """
+    book: Allowance = {}
+    for customer, cents, late in bills:
+        row = book.setdefault(customer, {}).setdefault(
+            _bucket_for(late), {"invoices": 0, "balance_cents": 0, "provision_cents": 0}
+        )
+        row["invoices"] += 1
+        row["balance_cents"] += cents
+    for buckets in book.values():
+        for label, row in buckets.items():
+            row["provision_cents"] = round(row["balance_cents"] * _rate_for(label, shares) / 100)
+    return book
+
+
+def bucket_rows(book: Allowance, shares: tuple[float, ...] = DEFAULT_RATES) -> list[dict[str, Any]]:
+    """The allowance per bucket over every customer in the book, empty buckets included."""
+    rows = []
+    for (_low, _high, label), share in zip(AGE_BUCKETS, shares, strict=True):
+        held = [buckets[label] for buckets in book.values() if label in buckets]
+        balance = sum(row["balance_cents"] for row in held)
+        amount = sum(row["provision_cents"] for row in held)
+        rows.append(
+            {
+                "bucket": label,
+                "invoices": sum(row["invoices"] for row in held),
+                "balance_cents": balance,
+                "balance": format_cents(balance),
+                "rate_pct": share,
+                "provision_cents": amount,
+                "provision": format_cents(amount),
+            }
+        )
+    return rows
 
 
 def provision(
@@ -50,9 +97,7 @@ def provision(
             )
     day = parse_date(as_of, field="as_of")
     wanted = None if customer_code is None else customer_code.strip().upper()
-    buckets = {label: {"invoices": 0, "balance_cents": 0} for _low, _high, label in AGE_BUCKETS}
-    by_customer: dict[str, dict[str, Any]] = {}
-    total_balance = 0
+    bills: list[tuple[str, int, int]] = []
     for invoice in reports.open_invoices_with_paid(db.connection, as_of=day.isoformat()):
         due = outstanding_cents(invoice)
         if due <= 0:
@@ -62,41 +107,20 @@ def provision(
             continue
         if due < min_amount_cents:
             continue
-        late = max(0, days_between(parse_date(invoice["due_on"], field="due_on"), day))
-        label = _bucket_for(late)
-        buckets[label]["invoices"] = int(buckets[label]["invoices"]) + 1
-        buckets[label]["balance_cents"] = int(buckets[label]["balance_cents"]) + due
-        total_balance += due
-        customer = by_customer.setdefault(
-            code,
-            {
-                "customer": code,
-                "balance_cents": 0,
-                "provision_cents": 0,
-            },
-        )
-        customer["balance_cents"] = int(customer["balance_cents"]) + due
-        customer["provision_cents"] = int(customer["provision_cents"]) + round(
-            due * _rate_for(label, shares) / 100
-        )
-    rows = []
-    total_provision = 0
-    for (_low, _high, label), share in zip(AGE_BUCKETS, shares, strict=True):
-        balance = int(buckets[label]["balance_cents"])
-        amount = round(balance * share / 100)
-        total_provision += amount
-        rows.append(
-            {
-                "bucket": label,
-                "invoices": int(buckets[label]["invoices"]),
-                "balance_cents": balance,
-                "balance": format_cents(balance),
-                "rate_pct": share,
-                "provision_cents": amount,
-                "provision": format_cents(amount),
-            }
-        )
-    customers = sorted(by_customer.values(), key=lambda row: -int(row["provision_cents"]))
+        bills.append((code, due, days_between(parse_date(invoice["due_on"], field="due_on"), day)))
+    book = allowance(bills, shares)
+    rows = bucket_rows(book, shares)
+    total_balance = sum(int(row["balance_cents"]) for row in rows)
+    total_provision = sum(int(row["provision_cents"]) for row in rows)
+    customers: list[dict[str, Any]] = [
+        {
+            "customer": code,
+            "balance_cents": sum(row["balance_cents"] for row in buckets.values()),
+            "provision_cents": sum(row["provision_cents"] for row in buckets.values()),
+        }
+        for code, buckets in book.items()
+    ]
+    customers.sort(key=lambda row: -int(row["provision_cents"]))
     segments_by_code = {
         str(row["code"]): str(row["segment"] or "unassigned")
         for row in fetch_all(db.connection, "SELECT code, segment FROM customers", {})
@@ -140,15 +164,9 @@ def provision(
     }
 
 
-def bucket_shares() -> dict[str, float]:
-    """The default loss share for each ageing bucket, keyed by the bucket label."""
-    return {
-        label: share for (_low, _high, label), share in zip(AGE_BUCKETS, DEFAULT_RATES, strict=True)
-    }
-
-
 def _bucket_for(days_late: int) -> str:
-    """The ageing bucket a lateness falls in."""
+    """The ageing bucket a lateness falls in, the first one for a bill not due yet."""
+    days_late = max(0, days_late)
     for low, high, label in AGE_BUCKETS:
         if days_late >= low and (high is None or days_late <= high):
             return label
@@ -180,4 +198,4 @@ def parse_rates(raw: str) -> tuple[float, ...]:
         ) from exc
 
 
-__all__ = ["DEFAULT_RATES", "bucket_shares", "parse_rates", "provision"]
+__all__ = ["DEFAULT_RATES", "allowance", "bucket_rows", "parse_rates", "provision"]

@@ -45,6 +45,18 @@ def insert_credit_note(
     )
 
 
+def standing_twin(
+    conn: sqlite3.Connection, *, invoice_id: int, issued_on: str, amount_cents: int, reason: str
+) -> int | None:
+    """A typed credit note that still counts and says exactly the same thing."""
+    row = conn.execute(
+        """SELECT id FROM credit_notes WHERE invoice_id=? AND issued_on=? AND amount_cents=?
+        AND reason=? AND reversed_on IS NULL AND correction_vat IS NULL ORDER BY id""",
+        (invoice_id, format_date(event_date(issued_on, field="issued_on")), amount_cents, reason),
+    ).fetchone()
+    return None if row is None else int(row["id"])
+
+
 def credited_cents(conn: sqlite3.Connection, invoice_id: int) -> int:
     """Sum of credit notes raised against one invoice."""
     row = conn.execute(

@@ -145,6 +145,27 @@ def settle(
     )
 
 
+def return_cleared(
+    conn: sqlite3.Connection, *, payment: dict[str, Any], returned_on: str, reason: str
+) -> int | None:
+    """Mark the cheque behind a reversed receipt as returned, and say which one it was.
+
+    The day it cleared stays in the history, so the month it cleared in reads as before.
+    """
+    row = conn.execute(
+        """SELECT id FROM cheques WHERE customer_id=? AND reference=? AND status=?
+        AND settled_on=?""",
+        (payment["customer_id"], payment["reference"], CLEARED, payment["received_on"]),
+    ).fetchone()
+    if row is None or payment["method"] != "cheque":
+        return None
+    conn.execute(
+        "INSERT INTO cheque_history SELECT *,? FROM cheques WHERE id=?", (returned_on, row["id"])
+    )
+    settle(conn, cheque_id=row["id"], status=BOUNCED, settled_on=returned_on, note=reason)
+    return int(row["id"])
+
+
 def redeposit(conn: sqlite3.Connection, *, cheque_id: int, due_on: str, note: str) -> None:
     """Put a cheque back in the drawer on a new day, keeping what happened to it.
 

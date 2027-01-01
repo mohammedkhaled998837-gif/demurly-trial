@@ -146,7 +146,8 @@ place, with any existing goodwill and dispute awards deducted in cents.
   to check the tax.
 - **A clock keeps the price of the day it started.** `tariff revise` counts for
   clocks that start today or later, or from the day given with `--from`, which
-  may lie ahead. To put a wrongly typed price right for older clocks, give the
+  may lie ahead. A first day put right with `move correct` takes the price of the
+  real day. To put a wrongly typed price right for older clocks, give the
   earlier day.
 - **A move on the wrong booking is refused** with the booking the box is on.
   `move remove` takes back the newest move of a box when it was typed by mistake.

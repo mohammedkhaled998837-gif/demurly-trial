@@ -112,10 +112,8 @@ def get_customer_tariff(conn: sqlite3.Connection, tariff_id: int) -> dict[str, A
     )
 
 
-def list_customer_tariffs(
-    conn: sqlite3.Connection, *, active_only: bool = True
-) -> list[dict[str, Any]]:
-    """Negotiated tariffs with their customer and type codes."""
+def list_customer_tariffs(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """Every negotiated tariff with its newest terms and its customer and type codes."""
     return fetch_all(
         conn,
         """
@@ -123,10 +121,9 @@ def list_customer_tariffs(
         FROM customer_tariffs n
         JOIN customers cu ON cu.id = n.customer_id
         JOIN container_types c ON c.id = n.container_type_id
-        WHERE (:active_only = 0 OR n.active = 1)
         ORDER BY cu.code, c.code, n.charge_kind
         """,
-        {"active_only": 1 if active_only else 0},
+        {},
     )
 
 

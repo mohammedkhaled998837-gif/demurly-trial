@@ -25,9 +25,16 @@ from demurly.domain.money import format_cents
 @click.option("--number", required=True)
 @click.option("--issued", "issued_on", required=True)
 @amount_reason_actor_options
+@click.option("--again", is_flag=True, help="A second note with the same day, amount and reason.")
 @click.pass_obj
 def invoice_credit(
-    runtime: Runtime, number: str, issued_on: str, amount: str, reason: str, actor: str
+    runtime: Runtime,
+    number: str,
+    issued_on: str,
+    amount: str,
+    reason: str,
+    actor: str,
+    again: bool,
 ) -> None:
     """Raise a credit note against an invoice."""
     view = credit_invoice(
@@ -37,6 +44,7 @@ def invoice_credit(
         issued_on=issued_on,
         amount=amount,
         reason=reason,
+        again=again,
     )
     text = (
         f"invoice\t{view['invoice']['number']}\t{view['invoice']['status']}"

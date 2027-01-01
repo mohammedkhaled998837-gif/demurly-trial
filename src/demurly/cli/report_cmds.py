@@ -20,7 +20,7 @@ from demurly.cli.main import Runtime
 from demurly.cli.operations_report_cmds import COMMANDS as OPERATIONS_COMMANDS
 from demurly.cli.options import as_of_option, customer_option
 from demurly.cli.register_report_cmds import COMMANDS as REGISTER_COMMANDS
-from demurly.cli.render import emit, filters, table
+from demurly.cli.render import emit, filters, table, unused_lines
 from demurly.domain import credit_reporting, receivables, reporting
 from demurly.domain.money import format_cents, parse_cents
 from demurly.domain.statement import statement as customer_statement
@@ -148,6 +148,7 @@ def report_overdue(
             ["number", "customer_code", "due_on", "total", "paid", "outstanding", "days_late"],
         )
     text += f"\noutstanding\t{format_cents(payload['outstanding_cents'])}"
+    text += unused_lines(payload)
     emit(payload, as_json=runtime.as_json, text=text)
     if payload["invoices"]:
         raise SystemExit(1)

@@ -87,6 +87,7 @@ CREDIT_HOLD_COLUMNS = (
 CALL_LIST_COLUMNS = (
     "customer",
     "outstanding",
+    "on_account",
     "late",
     "old",
     "promised",

@@ -55,6 +55,7 @@ DUNNING_COLUMNS = (
     "customer",
     "invoices",
     "outstanding",
+    "on_account",
     "oldest_days_late",
     "action",
     "stopped",

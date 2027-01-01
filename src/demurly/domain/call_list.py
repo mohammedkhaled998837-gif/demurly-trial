@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from demurly.domain.credit_reporting import exposure
+from demurly.domain.credits import unused_money
 from demurly.domain.dates import format_date, parse_date
 from demurly.domain.held import held as held_money
 from demurly.domain.money import format_cents
@@ -171,8 +172,15 @@ def call_list(
         cents_keys=("late_cents", "disputed_cents", "uncovered_cents"),
     )
     shown = rows[:limit]
+    unused = unused_money(
+        db.connection, as_of=day.isoformat(), owing={str(row["customer"]) for row in shown}
+    )
+    held = {row["customer"]: row["on_account"] for row in unused}
+    for row in shown:
+        row["on_account"] = held.get(row["customer"], format_cents(0))
     return {
         "as_of": format_date(day),
+        "on_account": unused,
         "customer": wanted,
         "limit": limit,
         "min_amount": format_cents(min_amount_cents),

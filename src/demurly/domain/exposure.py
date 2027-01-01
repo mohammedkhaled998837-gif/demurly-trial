@@ -55,11 +55,15 @@ def overdue(
                 "days_late": int(row["days_late"]),
             }
         )
+    from demurly.domain.credits import unused_money
     from demurly.domain.segments import roll_up, segment_map
 
     return {
         "as_of": format_date(day),
         "customer": wanted,
+        "on_account": unused_money(
+            db.connection, as_of=day.isoformat(), owing={row["customer_code"] for row in invoices}
+        ),
         "min_days": min_days,
         "min_amount": format_cents(min_amount_cents),
         "invoices": invoices,

@@ -87,13 +87,18 @@ def _window(month: str) -> tuple[date, date]:
 
 
 def _periods(db: Database, start: date, end: date) -> list[dict[str, Any]]:
-    """Closed periods that started in the month, per charge kind."""
+    """Periods whose clock closed in the month, per charge kind.
+
+    A box discharged in November and taken out in December is one charge, and it
+    belongs to December: counted by its last day, every charge is in exactly one
+    pack, and it is the month that could bill it.
+    """
     rows = db.connection.execute(
         """
         SELECT charge_kind, count(*) AS periods, sum(billable_days) AS billable_days,
                sum(amount_cents) AS amount_cents
         FROM charge_periods
-        WHERE start_on BETWEEN :start AND :end AND status <> 'void'
+        WHERE end_on BETWEEN :start AND :end AND status <> 'void'
         GROUP BY charge_kind
         ORDER BY charge_kind
         """,

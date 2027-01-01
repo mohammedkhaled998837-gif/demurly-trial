@@ -94,7 +94,8 @@ booking it names exists, which is why bookings are imported before the gate log.
    ```
 
    Payments allocate oldest due date first. A payment larger than the
-   outstanding balance is refused (`DEMU-2009`) rather than parked as credit. A
+   outstanding balance is refused (`DEMU-2009`) unless `--allow-credit` keeps
+   the rest on the customer's account. A
    bank export can be imported whole with `import payments --file bank.csv
    --actor cashier`: each row becomes a receipt, a row the ledger refuses is
    reported by line, and a bank reference already in the ledger is refused so the
@@ -125,11 +126,18 @@ violation and any schema newer than the running build.
 
 ## Recovering from a mistake
 
-- **Wrong closing move.** There is no delete command; record the correct move
-  on the right date if the order allows it, and void the affected period by
-  voiding its invoice before it is paid (`invoice void`). If money has already
-  been allocated, void is refused — record a dispute instead, which leaves a
-  documented trail.
+- **Wrong day on a move.** `move list` gives its number, then
+  `move correct --id ID --on DAY --reason REASON --actor CLERK`. The clock is
+  priced again on the terms of the day it really started. An unbilled charge
+  simply changes. A billed one, paid or not, gets the difference as its own
+  supplement or credit note, dated today.
+- **A move on the wrong box or booking.** `move remove` takes back the
+  container's newest move, then record it where it belongs. A charge that rests on
+  it has to be voided first, and an unpaid bill with it (`invoice void`).
+- **A cheque came back after it cleared.** `payment reverse` on its receipt puts
+  the bills back in the open and marks the cheque as returned.
+- **A customer on the reminder list has money on account.** `payment settle
+  --customer CODE --actor CLERK` puts it against what they owe before you call.
 - **Wrong credit note or write-off.** `invoice reverse-credit` and
   `invoice reverse-write-off` withdraw the newest one on the invoice, recording
   the day and the reason; the document stays on the record and stops counting.

@@ -79,3 +79,11 @@ def filters(payload: Mapping[str, Any], *keys: str) -> str:
         if value is not None:
             lines.append(f"{key}\t{value}")
     return "" if not lines else "\n" + "\n".join(lines)
+
+
+def unused_lines(payload: Mapping[str, Any]) -> str:
+    """Money the customers on a reminder list already have with the desk, one line each."""
+    return "".join(
+        f"\n{row['customer']} has {row['on_account']} on account. Use {row['command']}."
+        for row in payload["on_account"]
+    )

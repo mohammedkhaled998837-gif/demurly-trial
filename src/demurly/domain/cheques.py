@@ -22,7 +22,7 @@ from demurly.domain.money import format_cents, parse_cents
 from demurly.domain.payments import record_payment
 from demurly.specs.enums import PaymentMethod
 from demurly.specs.errors import DemurlyError, ErrorCode
-from demurly.store import audit
+from demurly.store import audit, receipts
 from demurly.store import cheques as cheques_store
 from demurly.store import customers as customer_store
 from demurly.store.db import Database
@@ -167,6 +167,8 @@ def bounce_cheque(
     day = format_date(event_date(bounced_on, field="bounced_on"))
     with db.transaction() as conn:
         cheque = cheques_store.get_cheque(conn, cheque_id)
+        if cheque["status"] == "cleared":
+            _refuse_cleared(conn, cheque, day=day)
         _require_held(cheque)
         cheques_store.settle(
             conn,
@@ -427,6 +429,23 @@ def _row(cheque: dict[str, Any], day: Any) -> dict[str, Any]:
         "days_left": left,
         "overdue": held and left is not None and left < 0,
     }
+
+
+def _refuse_cleared(conn: Any, cheque: dict[str, Any], *, day: str) -> None:
+    """Send the clerk to the receipt: a cleared cheque is money, and the money goes back."""
+    receipt = receipts.payment_with_reference(
+        conn, customer_id=int(cheque["customer_id"]), reference=str(cheque["reference"])
+    )
+    if receipt is None:
+        return
+    raise DemurlyError(
+        ErrorCode.TRANSITION_BLOCKED,
+        f"cheque {cheque['reference']} cleared on {cheque['settled_on']} and counts as money. "
+        f"Use payment reverse --id {receipt['id']} --reversed-on {day} --reason REASON "
+        "--actor CLERK, which also marks the cheque as returned.",
+        field="cheque",
+        hint="the bills it paid go back in the open",
+    )
 
 
 def _require_held(cheque: dict[str, Any]) -> None:

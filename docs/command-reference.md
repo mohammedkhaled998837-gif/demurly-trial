@@ -86,8 +86,8 @@ correction. Use `clock compute` for a clock that has never been priced.
 | `tariff negotiate` | `--customer --type --kind --free-days --basis (--tiers \| --tiers-file) [--from DATE] --actor` — every unbilled clock, or only those that start on that day or later |
 | `tariff renegotiate` | same options; new terms for the clocks that start from `--from`, today if left out |
 | `tariff retire` | `--customer --type --kind [--from DATE] --actor` — the published terms count again from that day, today if left out |
-| `tariff negotiated` | `[--all]` |
-| `tariff list` | `[--all]` |
+| `tariff negotiated` | `[--all]` — the price in force per customer and the ones agreed ahead, with their days |
+| `tariff list` | `[--all]` — the price in force and the ones agreed ahead, with their days |
 | `clock preview` | `--container --booking --kind` (prices without writing) |
 | `clock compute` | `--container --booking --kind --actor` |
 | `clock compute-booking` | `--booking --actor` — prices every clock on the booking, exits 1 if any is skipped |
@@ -132,7 +132,7 @@ Tiers must start at day 1 and stay contiguous; only the last may be open-ended.
 | `invoice show` | `--number` |
 | `invoice list` | `[--status S] [--customer CODE] [--kind charges\|interest] [--min-amount AMOUNT]` |
 | `invoice run` | `--issued DATE [--customer CODE] [--interest] [--interest-rate PCT] --actor` — invoice everyone with periods waiting, and bill accrued interest |
-| `invoice credit` | `--number --issued DATE --amount AMOUNT --reason TEXT --actor` — a credit note |
+| `invoice credit` | `--number --issued DATE --amount AMOUNT --reason TEXT --actor [--again]` — a credit note; `--again` allows a second one with the same day, amount and reason |
 | `invoice write-off` | `--number --written-on DATE --amount --reason --actor` — a balance given up, by someone other than the person who raised the invoice |
 | `invoice reverse-credit` | `--number --reversed-on DATE --reason TEXT --actor` — withdraw the newest credit note, keeping it on the record |
 | `invoice reverse-write-off` | `--number --reversed-on DATE --reason TEXT --actor` — withdraw the newest write-off |
@@ -150,7 +150,7 @@ Tiers must start at day 1 and stay contiguous; only the last may be open-ended.
 | `credit policy-remove` | `--segment LABEL --actor WHO` — drop a segment's policy |
 | `cheque add` | `--customer CODE --reference TEXT --amount AMOUNT --due-on DATE [--received-on DATE] [--bank TEXT] [--note TEXT] --actor WHO` — write a post-dated cheque into the drawer |
 | `cheque clear` | `--id N [--on DATE] [--invoice NUMBER] [--amount AMOUNT] --actor WHO` — record that it cleared, and the money with it; a lesser amount is what the bank actually released |
-| `cheque bounce` | `--id N --reason TEXT [--on DATE] --actor WHO` — record that it came back unpaid |
+| `cheque bounce` | `--id N --reason TEXT [--on DATE] --actor WHO` — record that it came back unpaid; one that had cleared goes back through `payment reverse` |
 | `cheque redeposit` | `--id N --due-on DATE [--reason TEXT] [--on DATE] --actor` — present a returned cheque again, keeping the return in its note |
 | `cheque replace` | `--id N --reference TEXT --due-on DATE [--received-on DATE] [--amount AMOUNT] [--bank TEXT] [--note TEXT] --actor WHO` — record the cheque given in place of one that came back |
 | `cheque cancel` | `--id N --reason TEXT [--on DATE] --actor WHO` — record a cheque handed back |
@@ -169,7 +169,7 @@ Tiers must start at day 1 and stay contiguous; only the last may be open-ended.
 | `promise follow-ups` | `[--customer CODE] [--as-of DATE] [--include-future]` — the chase follow-ups that have come due, soonest first |
 | `promise break` | `--id N --on DATE --reason TEXT --actor` |
 | `payment record` | `--customer --received DATE --amount AMOUNT --method bank_transfer\|card\|cash\|credit --reference TEXT [--invoice NUMBER] [--allow-credit] --actor` |
-| `payment reverse` | `--id --reversed-on --reason --actor` |
+| `payment reverse` | `--id --reversed-on --reason --actor` — the bills are open again, and a cleared cheque behind it counts as returned |
 | `payment show` | `--id PAYMENT` — the receipt with its allocations, what is left, and any reversal |
 | `payment list` | `[--customer CODE] [--unapplied] [--reversed] [--min-amount AMOUNT]` |
 
@@ -215,7 +215,7 @@ and write-offs still use their respective reversal commands.
 | --- | --- |
 | `report ageing` | `[--as-of DATE] [--buckets 30,60,90] [--customer CODE] [--min-amount AMOUNT] [--by-segment]` — with the allowance the buckets support |
 | `report overdue` | `[--as-of DATE] [--customer CODE] [--min-days N] [--min-amount AMOUNT] [--by-segment]` — exits 1 when anything is overdue |
-| `report monthly` | `--month YYYY-MM` — the month-end pack |
+| `report monthly` | `--month YYYY-MM` — the month-end pack; a charge belongs to the month its clock closed |
 | `report metrics` | counters in the Prometheus text exposition format |
 | `report late-vs-terms` | `[--as-of DATE] [--customer CODE] [--min-days N] [--by-segment]` — outstanding money measured against each account's own payment terms |
 | `report unpriced` | `[--as-of DATE] [--stale-days N] [--customer CODE] [--by-carrier] [--by-month]` — cycles that finished with no charge, and boxes nobody has moved in weeks |
@@ -295,10 +295,10 @@ and write-offs still use their respective reversal commands.
 | `report promises` | `[--as-of DATE] [--customer CODE] [--due-within N] [--late-only] [--min-age N] [--by-segment]` — what was promised, what is late, what nobody has chased, and how often it held |
 | `report dso` | `[--as-of DATE] [--customer CODE] [--days N] [--trend N] [--by-segment] [--top N]` — days sales outstanding, per customer, per segment, or month by month |
 | `report collections` | `[--as-of DATE] [--customer CODE] [--months N] [--by-customer|--by-segment] [--top N]` — billed against collected, month by month or per customer |
-| `report provision` | `[--as-of DATE] [--customer CODE] [--rates R1,R2,R3,R4] [--min-amount AMOUNT] [--by-segment]` — the doubtful-debt allowance by ageing bucket |
+| `report provision` | `[--as-of DATE] [--customer CODE] [--rates R1,R2,R3,R4] [--min-amount AMOUNT] [--by-segment]` — the doubtful-debt allowance by ageing bucket; a bill not due yet counts in the first one |
 | `report credit-review` | `[--as-of DATE] [--customer CODE] [--only hold\|watch\|ok] [--by-segment]` — owed, promised, late, provided and a verdict per account, or the verdicts counted per segment; exits 1 on a hold |
 | `report call-list` | `[--as-of DATE] [--customer CODE] [--limit N] [--min-amount AMOUNT] [--by-segment]` — the accounts worth a call today, ranked by money at risk |
-| `report dunning` | `[--as-of DATE] [--customer CODE] [--min-days N] [--quiet-days N] [--skip-stopped] [--by-segment]` — who gets a reminder, a letter or a stop, worst first |
+| `report dunning` | `[--as-of DATE] [--customer CODE] [--min-days N] [--quiet-days N] [--skip-stopped] [--by-segment]` — who gets a reminder, a letter or a stop, worst first, with the money each already has on account |
 | `report cheque-bounces` | `[--since DATE] [--min-count N] [--by-reason] [--by-bank]` — the cheques that came back, per customer and per month |
 | `report cheques` | `[--as-of DATE] [--customer CODE] [--status STATE] [--due-within N] [--by-bank] [--maturity] [--by-customer]` — the drawer: held, due this week, overdue and bounced |
 | `report plans-lost` | `[--since DATE] [--top N] [--by-customer] [--by-actor]` — the plans that were cancelled, by reason and by month, with what went unpaid |

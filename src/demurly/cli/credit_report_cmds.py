@@ -11,7 +11,7 @@ import click
 
 from demurly.cli.main import Runtime
 from demurly.cli.options import as_of_option, customer_option
-from demurly.cli.render import emit, filters, table
+from demurly.cli.render import emit, filters, table, unused_lines
 from demurly.domain import reporting
 
 
@@ -124,6 +124,7 @@ def report_call_list(
             "customer",
             "outstanding",
             "late",
+            "on_account",
             "disputed",
             "uncovered",
             "promises_late",
@@ -134,6 +135,7 @@ def report_call_list(
     text += f"\ncalls\t{payload['count']}"
     text += f"\naccounts_at_risk\t{payload['accounts_at_risk']}"
     text += f"\nlate\t{payload['late']}"
+    text += unused_lines(payload)
     text += filters(payload, "customer")
     emit(payload, as_json=runtime.as_json, text=text)
 
@@ -295,6 +297,7 @@ def report_dunning(
                 "customer",
                 "invoices",
                 "outstanding",
+                "on_account",
                 "oldest_days_late",
                 "action",
                 "days_since_chase",
@@ -307,6 +310,7 @@ def report_dunning(
     text += f"\ncustomers\t{payload['count']}"
     text += f"\non_plan\t{payload['on_plan']}"
     text += f"\noutstanding\t{payload['outstanding']}"
+    text += unused_lines(payload)
     text += filters(payload, "customer")
     emit(payload, as_json=runtime.as_json, text=text)
 
