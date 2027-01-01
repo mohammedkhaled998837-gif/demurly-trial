@@ -51,9 +51,10 @@ There are two classes, and every gate is declared in exactly one of them.
   the pin, or by a documented skip beside the line naming the advisory and why it
   cannot be reached; the file is `SECURITY.md`.
 
-`continue-on-error` is allowed on one gate only, the duplication report (the
-programme's script plus the pylint duplicate-code pass), because the ceiling it
-measures belongs to the programme rather than to this repository. The guard test
+`continue-on-error` is allowed on one step only, the duplication report (the
+programme's script plus the pylint duplicate-code pass). It is a measurement and
+not a gate, because the ceiling it compares with belongs to the programme rather
+than to this repository. The guard test
 refuses any other non-blocking step.
 
 **Proving a fix fails before it.** An editable install can resolve the package
