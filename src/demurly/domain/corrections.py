@@ -416,9 +416,9 @@ def standing_adjustments(conn: sqlite3.Connection, iid: int) -> list[dict[str, A
     return [
         dict(row)
         for row in conn.execute(
-            """SELECT 'credit' AS kind,id,amount_cents FROM credit_notes
+            """SELECT 'credit' AS kind,id,amount_cents,reason FROM credit_notes
             WHERE invoice_id=? AND reversed_on IS NULL AND correction_vat IS NULL
-            UNION ALL SELECT 'write-off',id,amount_cents FROM write_offs
+            UNION ALL SELECT 'write-off',id,amount_cents,reason FROM write_offs
             WHERE invoice_id=? AND reversed_on IS NULL ORDER BY id DESC""",
             (iid, iid),
         )

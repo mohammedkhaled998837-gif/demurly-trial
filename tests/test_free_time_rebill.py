@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from typing import Any
 
 import pytest
@@ -45,7 +46,7 @@ def follow(desk: Desk, steps: list[str]) -> dict[str, Any]:
     """Type every step, with the number of the new bill where the step asks for it."""
     raised: dict[str, Any] = {}
     for step in steps:
-        answer = desk.do(*step.replace("NEW_INVOICE", str(raised.get("number"))).split())
+        answer = desk.do(*shlex.split(step.replace("NEW_INVOICE", str(raised.get("number")))))
         if step.startswith("invoice create"):
             raised = answer
     return raised
@@ -161,6 +162,93 @@ def test_a_bill_changed_by_a_corrected_move_is_credited(desk: Desk, paid: str, f
     owed = desk.do("report", "ageing", "--as-of", "2026-12-10")["provision"]["balance"]
     held = desk.do("payment", "show", "--id", "1")["available"] if paid else "0.00"
     assert float(owed) - float(held) == 90.00 - float(paid or 0)
+
+
+def corrected(desk: Desk, paid: str = "") -> str:
+    """One bill whose gate-out moved a day later: 165.00, and 198.00 with tax."""
+    number = billed(desk, BOX)
+    if paid:
+        pay(desk, number, paid)
+    correct = f"move correct --container {BOX} --booking B1 --kind gate_out --on 2026-11-15"
+    desk.do(*correct.split(), "--reason", "slip", "--actor", "lead")
+    return number
+
+
+def typed(desk: Desk, days: int) -> str:
+    """Change the free days, type what is printed, and give back what was printed."""
+    words = f"booking free-days --code B1 --kind demurrage --days {days} --reason goodwill"
+    _, shown = desk.text(*words.split(), "--actor", "lead")
+    follow(desk, [line.strip() for line in shown.splitlines() if line.startswith("  ")])
+    return shown
+
+
+def owes(desk: Desk, paid: str = "") -> float:
+    owed = desk.do("report", "ageing", "--as-of", "2026-12-10")["provision"]["balance"]
+    held = desk.do("payment", "show", "--id", "1")["available"] if paid else "0.00"
+    return float(owed) - float(held)
+
+
+# 2 to 15 November is 13 days. Less 5, 8, 9 and 6 free ones it is 165.00, 75.00, 60.00 and
+# 135.00, and with tax 198.00, 90.00, 72.00 and 162.00.
+@pytest.mark.parametrize("paid", ["", "50.00", "162.00"])
+@pytest.mark.parametrize(
+    ("changes", "total"),
+    [
+        ((3, 1), 72.00),
+        ((3, -3), 198.00),
+        ((3, -2), 162.00),
+        ((3, 1, -1), 90.00),
+        ((3, 1, -4), 198.00),
+        ((3, -3, 3), 90.00),
+    ],
+)
+def test_a_second_change_counts_what_was_credited_before(
+    desk: Desk, changes: tuple[int, ...], total: float, paid: str
+) -> None:
+    corrected(desk, paid)
+    for days in changes:
+        typed(desk, days)
+    assert owes(desk, paid) == total - float(paid or 0)
+
+
+def test_the_second_credit_is_only_the_difference(desk: Desk) -> None:
+    corrected(desk)
+    assert "--amount 108.00" in typed(desk, 3)
+    assert "--amount 18.00" in typed(desk, 1)
+
+
+def test_unapply_takes_off_what_a_receipt_paid_in_two_goes(desk: Desk) -> None:
+    desk.do(
+        *[
+            "payment",
+            "record",
+            "--customer",
+            "ACME",
+            "--received",
+            "2026-11-01",
+            "--amount",
+            "60.00",
+        ],
+        *["--method", "cash", "--reference", "EARLY", "--allow-credit", "--actor", "cash"],
+    )
+    number = billed(desk, BOX)
+    for amount in ("25.00", "35.00"):
+        apply = f"payment apply --id 1 --invoice {number} --amount {amount} --actor cash"
+        desk.do(*apply.split())
+    off = f"payment unapply --id 1 --invoice {number} --reason slip --actor cash"
+    assert desk.do(*off.split())["amount"] == "60.00"
+    assert desk.do("payment", "show", "--id", "1")["available"] == "60.00"
+
+
+def test_a_credit_of_unknown_purpose_leaves_the_amount_to_the_desk(desk: Desk) -> None:
+    number = corrected(desk)
+    desk.do(
+        *f"invoice credit --number {number} --issued 2026-12-10 --amount 12.00".split(),
+        *["--reason", "late crane", "--actor", "lead"],
+    )
+    shown = typed(desk, 3)
+    assert "12.00 has been credited on it so far." in shown
+    assert "--amount" not in shown
 
 
 def test_a_corrected_bill_says_when_its_charge_stays(desk: Desk) -> None:

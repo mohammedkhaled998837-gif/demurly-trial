@@ -10,6 +10,8 @@ Keep a Changelog and the project uses semantic versioning.
 ### Fixed
 
 - `booking free-days` names every clock that was priced before the change, with the commands that put it right in the order they run. For a billed clock they void the invoice, price the clock again and bill it, and a paid bill is freed first and paid again after. Before, it answered as if the charge had followed.
+- A second change of free days counts what was credited for the first, and takes the credit back when the days are withdrawn. This concerns bills that a corrected move already changed, which cannot be voided.
+- `payment unapply` takes off everything a receipt paid on that invoice. Before, a receipt applied in two goes kept its second part.
 - `invoice create` says so when it replaces a voided invoice and takes another day than the one typed. The JSON answer carries both as `issued_on` and `asked_on`. `invoice run` names each such bill the same way.
 - `report container-turn` keeps a booking open while one of its boxes is still out. Before, the first box back closed it and its turn went into the average. Bookings whose boxes have not arrived are counted as waiting, not as open.
 - `move list` prints the corrections of a move as a sentence.

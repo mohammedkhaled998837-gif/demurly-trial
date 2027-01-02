@@ -280,22 +280,23 @@ def unapply_payment(
                 field="payment",
             )
         wanted = str(invoice_number).strip().upper()
-        allocation = next(
-            (
-                row
-                for row in receipts.allocations_for_payment(conn, payment_id)
-                if str(row["invoice_number"]).upper() == wanted
-            ),
-            None,
-        )
-        if allocation is None:
+        # A receipt applied in two goes has two lines on the same invoice.
+        applied = [
+            row
+            for row in receipts.allocations_for_payment(conn, payment_id)
+            if str(row["invoice_number"]).upper() == wanted
+        ]
+        if not applied:
             raise DemurlyError(
                 ErrorCode.INVALID_VALUE,
                 f"payment #{payment_id} is not applied to {invoice_number}",
                 field="invoice",
             )
-        receipts.drop_allocation(conn, allocation_id=int(allocation["id"]))
-        refresh_invoice_status(conn, int(allocation["invoice_id"]))
+        for row in applied:
+            receipts.drop_allocation(conn, allocation_id=int(row["id"]))
+        number = applied[0]["invoice_number"]
+        amount_cents = sum(int(row["amount_cents"]) for row in applied)
+        refresh_invoice_status(conn, int(applied[0]["invoice_id"]))
         audit.record(
             conn,
             actor=mover,
@@ -304,14 +305,14 @@ def unapply_payment(
             entity_id=payment_id,
             detail={
                 "customer": payment["customer_code"],
-                "invoice": allocation["invoice_number"],
-                "amount_cents": int(allocation["amount_cents"]),
+                "invoice": number,
+                "amount_cents": amount_cents,
                 "reason": justification,
             },
         )
         return {
             "payment": receipts.get_payment(conn, payment_id),
-            "invoice": allocation["invoice_number"],
-            "amount": format_cents(int(allocation["amount_cents"])),
+            "invoice": number,
+            "amount": format_cents(amount_cents),
             "remaining_unapplied_cents": receipts.unallocated_for_payment(conn, payment_id),
         }

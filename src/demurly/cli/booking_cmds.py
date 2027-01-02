@@ -86,8 +86,8 @@ def _keeps_old_charge(clock: dict[str, Any]) -> str:
         told = f"Invoice {clock['invoice']} bills clock #{clock['period_id']} on the old free time."
         if not clock.get("voidable", True):
             told += " A corrected move changed it since, so it cannot be voided."
-            if not clock["steps"]:
-                told += " Its charge stays as it is."
+            if clock.get("note"):
+                told += f" {clock['note']}"
         if clock["steps"]:
             told += " Run in this order:" + "".join(f"\n  {step}" for step in clock["steps"])
         return told

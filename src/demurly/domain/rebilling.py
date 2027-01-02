@@ -25,6 +25,10 @@ from demurly.store import (
 )
 from demurly.store.db import utc_now
 
+# The reason a printed credit carries, which is how a later change finds it again.
+FREE_TIME = "free time "
+STAYS = "Its charge stays as it is."
+
 
 def clocks_to_put_right(
     conn: sqlite3.Connection, *, booking_id: int, kind: ChargeKind
@@ -47,8 +51,13 @@ def clocks_to_put_right(
             changed = [int(row["period_id"]) for row in clocks if row["invoice"] == number]
             invoice = billing.get_invoice(conn, number)
             clock["voidable"] = not billing.has_linked_corrections(conn, invoice)
-            work_out = _bill_again if clock["voidable"] else _credit_the_difference
-            clock["steps"] = work_out(conn, invoice=invoice, changed=changed)
+            if clock["voidable"]:
+                clock["steps"] = _bill_again(conn, invoice=invoice, changed=changed)
+                continue
+            booking = periods.get_period(conn, changed[0])["booking_code"]
+            clock["steps"], clock["note"] = _credit_the_difference(
+                conn, invoice=invoice, changed=changed, terms=f"{FREE_TIME}{booking} {kind.value}"
+            )
     return clocks
 
 
@@ -61,44 +70,94 @@ def _unapply(payment: int, number: str) -> str:
 
 
 def _credit_the_difference(
-    conn: sqlite3.Connection, *, invoice: dict[str, Any], changed: list[int]
-) -> list[str]:
-    """Credit what the new free time takes off a bill that a corrected move already changed.
+    conn: sqlite3.Connection, *, invoice: dict[str, Any], changed: list[int], terms: str
+) -> tuple[list[str], str]:
+    """The steps, and what to say, for a bill that a corrected move already changed.
 
-    Such a bill cannot be voided. Nothing is offered when the charge goes up, or when the
-    bill is smaller than the difference, because no single command would put it right.
+    Such a bill cannot be voided, so what the new free time takes off is credited. The
+    clock keeps its charge meanwhile, so credits given before for the same free time
+    have to count. The reason in the printed command identifies them. What any other
+    credit was for is not known, and a wrong amount is worse than none, so then the
+    steps are left out and the credit is named.
     """
-    number = str(invoice["number"])
-    less = sum(
-        int(periods.get_period(conn, clock)["amount_cents"])
-        - waivers.forgiven_cents(conn, clock)
-        - _charge_now(conn, clock)
-        for clock in changed
-    )
-    due = _with_tax(conn, str(invoice["customer_code"]), less)
     invoice_id = int(invoice["id"])
-    still_open = int(invoice["total_cents"]) - (
-        invoice_balances.paid_cents(conn, invoice_id)
-        + receipts.credited_cents(conn, invoice_id)
-        + receipts.written_off_cents(conn, invoice_id)
+    notes = [row for row in standing_adjustments(conn, invoice_id) if row["kind"] == "credit"]
+    given = [row for row in notes if row["reason"] == terms]
+    wanted = _with_tax(
+        conn,
+        str(invoice["customer_code"]),
+        sum(_charged_too_much(conn, clock) for clock in changed),
     )
-    steps = []
-    freed = []
+    already = _sum(given)
+    take_back = wanted < already
+    unknown = any(not str(row["reason"]).startswith(FREE_TIME) for row in notes)
+    if unknown or (take_back and notes[: len(given)] != given):
+        told = f"{format_cents(_sum(notes))} has been credited on it so far."
+        return [], f"{told} Work out what the new free time still changes by hand."
+    if wanted == already:
+        return [], "What was credited on it already fits." if already else STAYS
+    steps = _credit_steps(
+        conn,
+        invoice=invoice,
+        amount=max(0, wanted) - (0 if take_back else already),
+        taken_back=given if take_back else [],
+        terms=terms,
+    )
+    return steps, "" if steps and wanted >= 0 else STAYS
+
+
+def _sum(rows: list[dict[str, Any]]) -> int:
+    return sum(int(row["amount_cents"]) for row in rows)
+
+
+def _credit_steps(
+    conn: sqlite3.Connection,
+    *,
+    invoice: dict[str, Any],
+    amount: int,
+    taken_back: list[dict[str, Any]],
+    terms: str,
+) -> list[str]:
+    """Take old credits back, free what the new one needs, give it, and pay the bill again.
+
+    Nothing comes back when the bill is smaller than the credit.
+    """
+    number, invoice_id = str(invoice["number"]), int(invoice["id"])
+    today = utc_now()[:10]
+    still_open = (
+        int(invoice["total_cents"])
+        + _sum(taken_back)
+        - invoice_balances.paid_cents(conn, invoice_id)
+        - receipts.credited_cents(conn, invoice_id)
+        - receipts.written_off_cents(conn, invoice_id)
+    )
+    steps = [
+        f"invoice reverse-credit --number {number} --reversed-on {today} "
+        "--reason REASON --actor REVIEWER"
+        for _ in taken_back
+    ]
+    money = {}
     for payment in receipts.paying_receipts(conn, invoice_id):
-        if still_open >= due:
-            break
-        steps.append(_unapply(payment, number))
-        freed.append(payment)
-        still_open += _applied(conn, payment, number)
-    if due <= 0 or still_open < due:
+        if still_open < amount:
+            steps.append(_unapply(payment, number))
+            applied = _applied(conn, payment, number)
+            still_open += applied
+            money[payment] = applied + receipts.unallocated_for_payment(conn, payment)
+        elif taken_back:
+            money[payment] = receipts.unallocated_for_payment(conn, payment)
+    if still_open < amount:
         return []
-    steps.append(
-        f"invoice credit --number {number} --issued {utc_now()[:10]} --amount {format_cents(due)} "
-        "--reason REASON --actor CLERK"
-    )
-    return steps + _money_back(
-        conn, number=number, paid_by=freed, total=still_open - due, onto=number
-    )
+    if amount:
+        steps.append(
+            f"invoice credit --number {number} --issued {today} --amount {format_cents(amount)} "
+            f'--reason "{terms}" --actor CLERK'
+        )
+    return steps + _money_back(money, total=still_open - amount, onto=number)
+
+
+def _charged_too_much(conn: sqlite3.Connection, period_id: int) -> int:
+    charged = int(periods.get_period(conn, period_id)["amount_cents"])
+    return charged - waivers.forgiven_cents(conn, period_id) - _charge_now(conn, period_id)
 
 
 def _bill_again(
@@ -130,7 +189,12 @@ def _bill_again(
             f"{chosen} --actor CLERK"
         )
         total = _with_tax(conn, str(invoice["customer_code"]), sum(lines.values()))
-        steps += _money_back(conn, number=number, paid_by=paid_by, total=total, onto="NEW_INVOICE")
+        money = {
+            payment: receipts.unallocated_for_payment(conn, payment)
+            + _applied(conn, payment, number)
+            for payment in paid_by
+        }
+        steps += _money_back(money, total=total, onto="NEW_INVOICE")
     return steps
 
 
@@ -152,16 +216,13 @@ def _with_tax(conn: sqlite3.Connection, customer_code: str, subtotal: int) -> in
     return net + apply_basis_points(net, int(customer["vat_bp"]))
 
 
-def _money_back(
-    conn: sqlite3.Connection, *, number: str, paid_by: list[int], total: int, onto: str
-) -> list[str]:
-    """Put the receipts on a bill until it is paid; the rest stays as credit."""
+def _money_back(money: dict[int, int], *, total: int, onto: str) -> list[str]:
+    """Put receipts on a bill until it is paid; the rest stays as credit."""
     steps = []
-    for payment in paid_by:
-        if total <= 0:
-            break
-        steps.append(f"payment apply --id {payment} --invoice {onto} --actor CLERK")
-        total -= receipts.unallocated_for_payment(conn, payment) + _applied(conn, payment, number)
+    for payment, available in money.items():
+        if total > 0 and available > 0:
+            steps.append(f"payment apply --id {payment} --invoice {onto} --actor CLERK")
+            total -= available
     return steps
 
 
