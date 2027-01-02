@@ -230,7 +230,7 @@ and write-offs still use their respective reversal commands.
 | `report worklist` | `[--as-of DATE] [--customer CODE] [--within N] [--by-segment]` — the desk's day: promises late, chases scheduled, paper to present, answers due and plan parts, in one list |
 | `report chase-effect` | `[--since DATE] [--customer CODE] [--by-customer] [--by-month]` — chases by channel and by caller, scored by what the promise did next |
 | `report plan-slippage` | `[--as-of DATE] [--customer CODE] [--by-month]` — paid parts by how late they arrived, with what is still late today counted apart |
-| `report container-turn` | `[--customer CODE] [--since DATE] [--by-month] [--by-segment]` — discharge to empty return against the free time, per account and per carrier, with open cycles counted apart |
+| `report container-turn` | `[--customer CODE] [--since DATE] [--by-month] [--by-segment]` — discharge to empty return against the free time, per account and per carrier, with open cycles and bookings whose boxes have not arrived counted apart |
 | `report clock-stops` | `[--since DATE] [--min-days N] [--by-carrier] [--by-month]` — stopped clock days by reason, account and the person who recorded them |
 | `report stop-overlaps` | pairs of stops on one clock whose days run into each other, with the days counted twice |
 | `report billing-lag` | `[--customer CODE] [--min-days N] [--by-month]` — the days between a clock closing and the invoice that bills it, with unbilled periods shown as waiting |

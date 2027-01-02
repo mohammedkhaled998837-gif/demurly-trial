@@ -74,6 +74,8 @@ booking it names exists, which is why bookings are imported before the gate log.
    `invoice run --interest` raises the same invoices for every customer waiting
    and bills the interest each contract has accrued to that day; `report interest`
    then shows what is still unbilled, so a second run charges only the difference.
+   Interest counts what is still owed on the day of the run. An invoice paid late but
+   before the run carries none, so a desk that charges every late day runs it first.
 
 6. **Produce the month-end pack and the VAT return.**
 

@@ -354,6 +354,7 @@ def test_the_ageing_carries_the_allowance_the_buckets_support(db: Database, worl
     assert overlay["balance"] == "30.00"
     alone = provision(db, as_of="2026-03-01")
     assert overlay["buckets"] == alone["buckets"]
+    assert [band["bucket"] for band in overlay["buckets"]][:1] == ["0-30"]
     assert overlay["provision"] == alone["provision"] == "0.30"
 
 

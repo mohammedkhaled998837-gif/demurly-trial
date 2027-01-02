@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import click
 
 from demurly.cli.main import Runtime
@@ -19,6 +21,15 @@ def register(group: click.Group) -> None:
 @click.group("move")
 def move_group() -> None:
     """Record and inspect equipment moves."""
+
+
+def _changes_text(changes: list[dict[str, Any]]) -> str:
+    """The dated corrections of one move, as a person reads them."""
+    return "; ".join(
+        f"{change['previous_on']} to {change['occurred_on']} by {change['actor']}: "
+        f"{change['reason']}"
+        for change in changes
+    )
 
 
 @move_group.command("record")
@@ -90,7 +101,7 @@ def move_list(
         rows,
         as_json=runtime.as_json,
         text=table(
-            rows,
+            [{**row, "changes": _changes_text(row["changes"])} for row in rows],
             [
                 "id",
                 "occurred_on",

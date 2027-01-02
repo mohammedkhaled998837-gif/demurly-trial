@@ -127,6 +127,19 @@ def test_gate_in_order_and_zero_transitions(desk, db, world):
     assert desk(BILL)["total"] == "50.00"
 
 
+def test_the_move_list_reads_its_corrections_as_a_person_would(desk, db, world, capsys):
+    from demurly.cli.main import main
+
+    ship(db, world)
+    desk(GATE + "2026-01-13")
+    desk(GATE + "2026-01-11")
+    capsys.readouterr()
+    assert main(["--db", str(db.path), "move", "list"]) == 0
+    answer = capsys.readouterr().out
+    assert "2026-01-12 to 2026-01-13 by review: ticket; 2026-01-13 to 2026-01-11 by" in answer
+    assert "{" not in answer
+
+
 def test_goodwill_and_decision_are_kept(desk, db, world):
     ship(db, world)
     desk(DEM)

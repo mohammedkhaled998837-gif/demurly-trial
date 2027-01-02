@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from conftest import World, ship
 from demurly.cli.main import main
 from demurly.domain.container_turn import container_turn
 from demurly.domain.period_admin import compute_period
+from demurly.domain.registry import register_container
 from demurly.specs.enums import ChargeKind
 from demurly.store.db import Database
 
@@ -27,6 +30,46 @@ def test_a_box_still_out_has_no_turn_yet(db: Database, world: World) -> None:
     assert payload["open"] == 1
     assert payload["average_days"] == 0.0
     assert payload["by_customer"][0]["open"] == 1
+
+
+def _second_box(db: Database, world: World, *, back: bool) -> None:
+    """Another box on the same booking, discharged on the same day."""
+    other = replace(world, container="MSKU1234565")
+    register_container(
+        db,
+        actor="setup",
+        number=other.container,
+        type_code=world.type_code,
+        carrier_code=world.carrier,
+    )
+    ship(db, other, empty_return="2026-01-25" if back else None)
+
+
+def test_one_box_still_out_keeps_the_booking_open(db: Database, world: World) -> None:
+    ship(db, world)
+    _second_box(db, world, back=False)
+    payload = container_turn(db)
+    assert (payload["open"], payload["waiting"]) == (1, 0)
+    assert payload["cycles"][0]["days"] is None
+    assert payload["average_days"] == 0.0
+
+
+def test_the_last_box_back_closes_the_booking(db: Database, world: World) -> None:
+    ship(db, world)
+    _second_box(db, world, back=True)
+    payload = container_turn(db)
+    assert payload["open"] == 0
+    assert payload["cycles"][0]["days"] == 20
+
+
+def test_a_booking_whose_box_has_not_arrived_is_waiting_not_open(
+    db: Database, world: World
+) -> None:
+    payload = container_turn(db)
+    assert payload["count"] == 1
+    assert (payload["open"], payload["waiting"]) == (0, 1)
+    assert payload["by_customer"][0]["open"] == 0
+    assert payload["by_customer"][0]["average_days"] == 0.0
 
 
 def test_a_charged_cycle_shows_the_desk_was_paid(db: Database, world: World) -> None:

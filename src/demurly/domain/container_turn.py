@@ -27,9 +27,10 @@ def container_turn(
     """Turn days per booking, with the free time it had and whether it was charged.
 
     A booking still holding a box has no turn yet and is reported as open rather
-    than as a fast one: the average is only over the cycles that finished, and the
-    open ones are counted next to it so the reader can see how much of the book is
-    still out.
+    than as a fast one, also when its other boxes are back: the average is only over
+    the cycles that finished, and the open ones are counted next to it so the reader
+    can see how much of the book is still out. A booking whose boxes have not
+    arrived is waiting, which is neither.
     """
     rows = fetch_all(
         db.connection,
@@ -39,6 +40,12 @@ def container_turn(
                  WHERE m.booking_id = b.id AND m.kind = 'discharge') AS discharged_on,
                (SELECT MAX(m.occurred_on) FROM moves m
                  WHERE m.booking_id = b.id AND m.kind = 'empty_return') AS returned_on,
+               (SELECT count(*) FROM moves d
+                 WHERE d.booking_id = b.id AND d.kind = 'discharge'
+                   AND NOT EXISTS (SELECT 1 FROM moves r
+                     WHERE r.booking_id = d.booking_id AND r.container_id = d.container_id
+                       AND r.kind = 'empty_return' AND r.occurred_on >= d.occurred_on)
+               ) AS still_out,
                (SELECT MIN(p.free_days) FROM charge_periods p
                  WHERE p.booking_id = b.id AND p.status <> 'void') AS free_days,
                (SELECT COALESCE(SUM(p.amount_cents), 0) FROM charge_periods p
@@ -61,7 +68,8 @@ def container_turn(
         returned = row["returned_on"]
         free = row["free_days"]
         days = None
-        if discharged is not None and returned is not None:
+        still_out = int(row["still_out"])
+        if discharged is not None and returned is not None and not still_out:
             days = days_between(
                 parse_date(str(discharged), field="discharged_on"),
                 parse_date(str(returned), field="returned_on"),
@@ -79,7 +87,8 @@ def container_turn(
                 if days is None or free is None
                 else max(0, int(days) - int(free)),
                 "billed_cents": int(row["billed_cents"]),
-                "open": days is None,
+                "open": still_out > 0,
+                "waiting": discharged is None,
                 "charged": int(row["billed_cents"]) > 0,
             }
         )
@@ -89,7 +98,7 @@ def container_turn(
     }
     for cycle in cycles:
         cycle["segment"] = segments_by_code.get(str(cycle["customer"]), "unassigned")
-    closed = [cycle for cycle in cycles if not cycle["open"]]
+    closed = [cycle for cycle in cycles if cycle["days"] is not None]
     by_customer = _roll(cycles, "customer")
     by_carrier = _roll(cycles, "carrier")
     by_month = _by_month(cycles)
@@ -100,6 +109,7 @@ def container_turn(
         "cycles": cycles,
         "count": len(cycles),
         "open": sum(1 for cycle in cycles if cycle["open"]),
+        "waiting": sum(1 for cycle in cycles if cycle["waiting"]),
         "average_days": round(sum(int(c["days"]) for c in closed) / len(closed), 1)
         if closed
         else 0.0,
@@ -132,6 +142,7 @@ def _roll(cycles: list[dict[str, Any]], key: str) -> list[dict[str, Any]]:
         bucket["cycles"] = int(bucket["cycles"]) + 1
         if cycle["open"]:
             bucket["open"] = int(bucket["open"]) + 1
+        if cycle["days"] is None:
             continue
         bucket["closed"] = int(bucket["closed"]) + 1
         bucket["days"] = int(bucket["days"]) + int(cycle["days"])
@@ -172,7 +183,7 @@ def _by_month(cycles: list[dict[str, Any]]) -> list[dict[str, Any]]:
             month, {"month": month, "cycles": 0, "days": 0, "closed": 0, "charged": 0}
         )
         bucket["cycles"] = int(bucket["cycles"]) + 1
-        if cycle["open"]:
+        if cycle["days"] is None:
             continue
         bucket["closed"] = int(bucket["closed"]) + 1
         bucket["days"] = int(bucket["days"]) + int(cycle["days"])

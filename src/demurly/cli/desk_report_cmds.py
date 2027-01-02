@@ -200,7 +200,7 @@ def report_container_turn(
     text += "\n" + table(
         payload["by_carrier"], ["carrier", "cycles", "open", "average_days", "charged_share"]
     )
-    text += f"\ncycles\t{payload['count']}\topen {payload['open']}"
+    text += f"\ncycles\t{payload['count']}\topen {payload['open']}\twaiting {payload['waiting']}"
     text += f"\naverage days\t{payload['average_days']}\tcharged {payload['charged_share']}%"
     text += filters(payload, "customer")
     emit(payload, as_json=runtime.as_json, text=text)

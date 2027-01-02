@@ -11,6 +11,9 @@ Keep a Changelog and the project uses semantic versioning.
 
 - `booking free-days` names every clock that was priced before the change, with the command that puts it right, and the invoice when one already bills it. Before, it answered as if the charge had followed.
 - `invoice create` says so when it replaces a voided invoice and takes another day than the one typed. The JSON answer carries both as `issued_on` and `asked_on`.
+- `report container-turn` keeps a booking open while one of its boxes is still out. Before, the first box back closed it and its turn went into the average. Bookings whose boxes have not arrived are counted as waiting, not as open.
+- `move list` prints the corrections of a move as a sentence.
+- The runbook says that an invoice paid late but before the interest run carries no interest.
 
 ### Changed
 
