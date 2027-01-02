@@ -308,13 +308,7 @@ def void_invoice(db: Database, *, actor: str, number: str, reason: str) -> dict[
                 f"invoice {invoice['number']} is already void",
                 field="number",
             )
-        if (
-            invoice["corrects"]
-            or conn.execute(
-                "SELECT 1 FROM bill_changes WHERE invoice_id=? AND subtotal_change!=0",
-                (invoice["id"],),
-            ).fetchone()
-        ):
+        if billing.has_linked_corrections(conn, invoice):
             raise DemurlyError(
                 ErrorCode.INVOICE_STATE,
                 "Linked corrections exist. Use move list then move correct --id ID "
@@ -337,14 +331,9 @@ def void_invoice(db: Database, *, actor: str, number: str, reason: str) -> dict[
             from demurly.store.db import utc_now
 
             actions = adjustment_steps(conn, invoice["id"], invoice["number"], utc_now()[:10])
-            for row in conn.execute(
-                """SELECT DISTINCT payment_id FROM payment_allocations
-                WHERE invoice_id=? AND payment_id NOT IN
-                (SELECT payment_id FROM payment_reversals)""",
-                (invoice["id"],),
-            ):
+            for payment_id in receipts.paying_receipts(conn, int(invoice["id"])):
                 actions += (
-                    f" payment unapply --id {row[0]} --invoice {invoice['number']} "
+                    f" payment unapply --id {payment_id} --invoice {invoice['number']} "
                     "--actor CLERK --reason REASON."
                 )
             raise DemurlyError(

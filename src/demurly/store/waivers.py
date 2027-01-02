@@ -53,6 +53,16 @@ def waived_cents_for_period(conn: sqlite3.Connection, period_id: int) -> int:
     return int(row["waived"]) if row is not None else 0
 
 
+def forgiven_cents(conn: sqlite3.Connection, period_id: int) -> int:
+    """What a clock no longer charges: goodwill, and disputes decided for the customer."""
+    row = conn.execute(
+        """SELECT coalesce(sum(waiver_cents), 0) AS upheld FROM disputes
+        WHERE period_id=? AND status='upheld'""",
+        (period_id,),
+    ).fetchone()
+    return int(row["upheld"]) + waived_cents_for_period(conn, period_id)
+
+
 def waivers_for_period(conn: sqlite3.Connection, period_id: int) -> list[dict[str, Any]]:
     """Every goodwill waiver recorded against one period, oldest first."""
     return fetch_all(

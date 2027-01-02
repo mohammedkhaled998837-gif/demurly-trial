@@ -83,13 +83,17 @@ def booking_close(runtime: Runtime, code: str, closed_on: str, force: bool, acto
 def _keeps_old_charge(clock: dict[str, Any]) -> str:
     """What the desk still has to do for a clock priced before its free time changed."""
     if clock["invoice"]:
-        return (
-            f"Invoice {clock['invoice']} bills clock #{clock['period_id']} on the old free time. "
-            f"Run: invoice void --number {clock['invoice']} and bill again, or invoice credit."
-        )
+        told = f"Invoice {clock['invoice']} bills clock #{clock['period_id']} on the old free time."
+        if not clock.get("voidable", True):
+            told += " A corrected move changed it since, so it cannot be voided."
+            if not clock["steps"]:
+                told += " Its charge stays as it is."
+        if clock["steps"]:
+            told += " Run in this order:" + "".join(f"\n  {step}" for step in clock["steps"])
+        return told
     return (
         f"Clock #{clock['period_id']} was priced before this change and keeps its old charge. "
-        f"Run: clock reprice --id {clock['period_id']} --actor CLERK"
+        f"Run: {clock['steps'][0]}"
     )
 
 

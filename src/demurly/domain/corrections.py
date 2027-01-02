@@ -411,15 +411,23 @@ def _credit(
     return {"credits": notes, "released": format_cents(released)}
 
 
+def standing_adjustments(conn: sqlite3.Connection, iid: int) -> list[dict[str, Any]]:
+    """Credit notes and write-offs an invoice still carries, newest first."""
+    return [
+        dict(row)
+        for row in conn.execute(
+            """SELECT 'credit' AS kind,id,amount_cents FROM credit_notes
+            WHERE invoice_id=? AND reversed_on IS NULL AND correction_vat IS NULL
+            UNION ALL SELECT 'write-off',id,amount_cents FROM write_offs
+            WHERE invoice_id=? AND reversed_on IS NULL ORDER BY id DESC""",
+            (iid, iid),
+        )
+    ]
+
+
 def adjustment_steps(conn: sqlite3.Connection, iid: int, number: str, day: str) -> str:
     steps = []
-    for row in conn.execute(
-        """SELECT 'credit' AS kind,id,amount_cents FROM credit_notes
-        WHERE invoice_id=? AND reversed_on IS NULL AND correction_vat IS NULL
-        UNION ALL SELECT 'write-off',id,amount_cents FROM write_offs
-        WHERE invoice_id=? AND reversed_on IS NULL ORDER BY id DESC""",
-        (iid, iid),
-    ):
+    for row in standing_adjustments(conn, iid):
         steps.append(
             f"{row['kind']} #{row['id']} for {format_cents(row['amount_cents'])}. "
             f"If incorrect use invoice reverse-{row['kind']} --number {number} "

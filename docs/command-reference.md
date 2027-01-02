@@ -51,7 +51,7 @@ or environment. Refusals print `error DEMU-XXXX: detail` on stderr, or
 | `booking close` | `--code --closed [--force] --actor` |
 | `booking list` | `[--status] [--customer]` |
 | `booking show` | `--code` (moves and periods) |
-| `booking free-days` | `--code --kind --days N --reason --actor` — negotiated free-time adjustment |
+| `booking free-days` | `--code --kind --days N --reason --actor` — negotiated free-time adjustment; prints the commands that put right each clock priced before it |
 
 ## Moves
 

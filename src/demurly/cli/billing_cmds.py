@@ -27,6 +27,16 @@ def invoice_group() -> None:
     """Invoices built from closed charge periods."""
 
 
+def _another_day(issued_on: str, asked_on: str, number: str) -> str:
+    """The line that tells the desk a replacement carries another day than the one typed."""
+    if issued_on == asked_on:
+        return ""
+    return (
+        f"\n{number} issued {issued_on} instead of {asked_on}: it replaces "
+        "an invoice voided after the day you typed."
+    )
+
+
 @invoice_group.command("create")
 @click.option("--customer", "customer_code", required=True)
 @click.option("--issued", "issued_on", required=True)
@@ -84,12 +94,7 @@ def invoice_create(
         text=f"{payload['number']}\t{payload['customer']}\tissued {payload['issued_on']}\t"
         f"due {payload['due_on']}\tsubtotal {payload['subtotal']}\tdiscount {payload['discount']}\t"
         f"total {payload['total']}\tlines {payload['lines']}"
-        + (
-            ""
-            if payload["asked_on"] == payload["issued_on"]
-            else f"\nIssued {payload['issued_on']} instead of {payload['asked_on']}: it replaces "
-            "an invoice voided after the day you typed."
-        ),
+        + _another_day(payload["issued_on"], payload["asked_on"], payload["number"]),
     )
 
 
@@ -146,6 +151,10 @@ def invoice_run_command(
         bill_interest=bill_interest,
     )
     lines = [f"raised\t{len(payload['raised'])}\t{format_cents(payload['total_cents'])}"]
+    lines[0] += "".join(
+        _another_day(item["issued_on"], payload["issued_on"], item["number"])
+        for item in payload["raised"]
+    )
     for item in payload["refused"]:
         lines.append(f"refused\t{item['customer']}\t{item['code']}\t{item['detail']}")
     if "interest" in payload:

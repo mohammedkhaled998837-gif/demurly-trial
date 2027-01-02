@@ -220,6 +220,19 @@ def allocations_for_payment(conn: sqlite3.Connection, payment_id: int) -> list[d
     )
 
 
+def paying_receipts(conn: sqlite3.Connection, invoice_id: int) -> list[int]:
+    """Receipts that still pay an invoice, oldest first."""
+    return [
+        int(row["payment_id"])
+        for row in conn.execute(
+            """SELECT DISTINCT payment_id FROM payment_allocations
+            WHERE invoice_id=? AND payment_id NOT IN
+            (SELECT payment_id FROM payment_reversals) ORDER BY payment_id""",
+            (invoice_id,),
+        )
+    ]
+
+
 def insert_payment_reversal(
     conn: sqlite3.Connection,
     *,
@@ -281,6 +294,7 @@ __all__ = [
     "list_payments",
     "open_credit_note",
     "open_write_off",
+    "paying_receipts",
     "payment_with_reference",
     "reversal_for",
     "reverse_credit_note_row",

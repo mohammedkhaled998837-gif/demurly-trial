@@ -265,7 +265,9 @@ def test_free_days_name_the_clock_that_keeps_its_old_charge(
     _say(db, capsys, "invoice", "create", *bill)
     answer = _say(db, capsys, *ONE_DAY_MORE)
     assert "Invoice INV-2026-00001 bills clock #1 on the old free time" in answer
-    assert "clock reprice" not in answer
+    steps = [line.split(" --")[0].strip() for line in answer.splitlines() if "  " in line[:2]]
+    # The second free day takes the last charged one, so nothing is left to bill.
+    assert steps == ["invoice void", "clock reprice"]
 
 
 def test_free_days_before_pricing_ask_for_nothing_more(

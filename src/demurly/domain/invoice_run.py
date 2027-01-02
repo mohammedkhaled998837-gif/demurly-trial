@@ -69,6 +69,7 @@ def invoice_run(
             {
                 "customer": code,
                 "number": invoice.invoice["number"],
+                "issued_on": invoice.invoice["issued_on"],
                 "total_cents": int(invoice.invoice["total_cents"]),
             }
         )

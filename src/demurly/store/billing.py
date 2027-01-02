@@ -166,6 +166,14 @@ def list_invoices(
     )
 
 
+def has_linked_corrections(conn: sqlite3.Connection, invoice: dict[str, Any]) -> bool:
+    """Whether a move correction already changed this bill, which then cannot be voided."""
+    changed = conn.execute(
+        "SELECT 1 FROM bill_changes WHERE invoice_id=? AND subtotal_change!=0", (invoice["id"],)
+    ).fetchone()
+    return bool(invoice["corrects"]) or changed is not None
+
+
 def lines_for_invoice(conn: sqlite3.Connection, invoice_id: int) -> list[dict[str, Any]]:
     """Lines of one invoice in insertion order."""
     return fetch_all(
