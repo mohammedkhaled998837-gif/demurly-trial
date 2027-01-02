@@ -6,7 +6,8 @@ import shlex
 from typing import Any
 
 import pytest
-from tests.test_month_end_answers import BOX, OTHER, Desk, desk
+
+from test_month_end_answers import BOX, OTHER, Desk, desk
 
 __all__ = ["desk"]
 
