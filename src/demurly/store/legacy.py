@@ -5,6 +5,12 @@ import sqlite3
 
 
 def recover_terms(conn: sqlite3.Connection) -> None:
+    """Give every old invoice the customer terms that stood when it was issued.
+
+    The audit log holds the previous value of each later change, so the terms are
+    walked back from today. A tariff revised after a period was priced has lost its
+    tiers: that period is marked as unknown, never filled with a guess.
+    """
     for bill in conn.execute("SELECT * FROM invoices"):
         terms = dict(
             conn.execute("SELECT * FROM customers WHERE id=?", (bill["customer_id"],)).fetchone()
@@ -42,8 +48,11 @@ def recover_terms(conn: sqlite3.Connection) -> None:
 
 
 def _recover_applications(conn: sqlite3.Connection, payment: sqlite3.Row) -> None:
-    # Apply and unapply are paired in audit order. Only the original split
-    # has no separate application record and takes the receipt's day.
+    """Date what one receipt settled, and keep what was released again.
+
+    Apply and unapply are paired in audit order. Only the original split has no
+    separate application record and takes the receipt's day.
+    """
     events = conn.execute(
         """SELECT action,ts,detail_json FROM audit_log
         WHERE entity='payment' AND entity_id=? ORDER BY id""",

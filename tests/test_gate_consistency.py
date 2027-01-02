@@ -30,7 +30,7 @@ CI_ONLY_MARKERS = ("pip-audit", "docker build")
 
 # The one gate allowed to be non-blocking, because the programme's ceiling for it
 # is not this repository's to set.
-RECORDED_EXCEPTIONS = {"Duplication report"}
+RECORDED_EXCEPTIONS = {"Near-duplicate report"}
 
 
 def _release_gates() -> dict[str, str]:

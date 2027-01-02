@@ -51,13 +51,14 @@ jobs:
         # CI-only: it builds a fresh virtual environment, so it needs the network
         # and cannot run where the tag is cut. It stops the batch, never the tag.
         run: python scripts/fresh_install.py
-      - name: Duplication report
-        # Informational on purpose: the ceiling belongs to the programme, not to
-        # this repository, so the figure is printed and written into the
-        # CHANGELOG instead of failing the build forever.
+      - name: Repeated code stays at or below its ceiling
+        # Exact copies of six lines or more. The ceiling only ever goes down.
+        run: python tools/duplication.py . --ceiling 2.25
+      - name: Near-duplicate report
+        # A wider measurement that counts modules of one shape. It is above the
+        # programme's own limit, so it is printed as it is and called a report.
         continue-on-error: true
         run: |
-          python tools/duplication.py .
           pip install pylint
           pylint --disable=all --enable=duplicate-code --min-similarity-lines=6 \
             --score=n src/demurly | tee /tmp/pylint-dup.txt || true

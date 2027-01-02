@@ -15,7 +15,7 @@ from demurly.domain.dates import format_date, parse_date
 from demurly.domain.identifiers import require_text
 from demurly.specs.enums import BookingStatus, ChargeKind, ContainerStatus
 from demurly.specs.errors import DemurlyError, ErrorCode
-from demurly.store import audit, equipment, organisation
+from demurly.store import audit, equipment, organisation, periods
 from demurly.store.db import Database
 from demurly.store.query import find_one
 
@@ -197,4 +197,7 @@ def adjust_free_days(
             "days": days,
             "adjustment_total": total,
             "reason": justification,
+            "priced_before": periods.already_priced(
+                conn, booking_id=int(booking["id"]), charge_kind=kind.value
+            ),
         }

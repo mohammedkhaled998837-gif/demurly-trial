@@ -83,12 +83,7 @@ def move_list(
         db.connection, container_id=container_id, booking_id=booking_id, limit=limit
     )
     for row in rows:
-        changes = [
-            dict(item)
-            for item in db.connection.execute(
-                "SELECT * FROM move_changes WHERE move_id=? ORDER BY id", (row["id"],)
-            )
-        ]
+        changes = moves.list_changes(db.connection, int(row["id"]))
         row["original_on"] = changes[0]["previous_on"] if changes else row["occurred_on"]
         row["changes"] = changes
     emit(

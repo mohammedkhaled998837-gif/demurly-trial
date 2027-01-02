@@ -41,6 +41,16 @@ def insert_move(
     )
 
 
+def list_changes(conn: sqlite3.Connection, move_id: int) -> list[dict[str, Any]]:
+    """Every dated change made to one move, in the order the desk made them."""
+    return [
+        dict(row)
+        for row in conn.execute(
+            "SELECT * FROM move_changes WHERE move_id=? ORDER BY id", (move_id,)
+        )
+    ]
+
+
 def list_moves(
     conn: sqlite3.Connection,
     *,

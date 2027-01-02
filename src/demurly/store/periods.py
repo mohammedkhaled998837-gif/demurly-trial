@@ -153,6 +153,24 @@ def list_periods(
     )
 
 
+def already_priced(
+    conn: sqlite3.Connection, *, booking_id: int, charge_kind: str
+) -> list[dict[str, Any]]:
+    """Clocks of a booking that carry a figure already, with the invoice that bills each."""
+    return [
+        dict(row)
+        for row in conn.execute(
+            """SELECT p.id AS period_id, v.number AS invoice FROM charge_periods p
+            LEFT JOIN invoice_lines l ON l.period_id = p.id
+            LEFT JOIN invoices v ON v.id = l.invoice_id
+            WHERE p.booking_id = :booking_id AND p.charge_kind = :charge_kind
+              AND p.status IN ('closed', 'no_charge', 'invoiced')
+            ORDER BY p.id""",
+            {"booking_id": booking_id, "charge_kind": charge_kind},
+        )
+    ]
+
+
 def set_period_status(conn: sqlite3.Connection, period_id: int, status: PeriodStatus) -> None:
     """Write a period status."""
     execute(

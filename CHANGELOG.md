@@ -5,6 +5,19 @@ Keep a Changelog and the project uses semantic versioning.
 
 ## [Unreleased]
 
+## [0.47.1] - 2027-01-02
+
+### Fixed
+
+- `booking free-days` names every clock that was priced before the change, with the command that puts it right, and the invoice when one already bills it. Before, it answered as if the charge had followed.
+- `invoice create` says so when it replaces a voided invoice and takes another day than the one typed. The JSON answer carries both as `issued_on` and `asked_on`.
+
+### Changed
+
+- The queries behind the upgrade warnings and `move list` moved from the commands to the store, and a test keeps commands free of SQL.
+- Exact copies of six lines or more now stop the build above 2.25% (2.21% in this version). The near-duplicate count from pylint stays a report.
+- The release workflow pins its actions to commits.
+
 ## [0.47.0] - 2027-01-01
 
 ### Added

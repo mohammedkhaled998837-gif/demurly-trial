@@ -7,7 +7,7 @@ case or disappears, so deleting one is a red build rather than a quiet gap.
 
 | file | what it guards | test that fails without it |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | which checks block a build and which only report | `tests/test_docs.py::test_ci_blocks_on_the_checks_it_must_and_only_reports_duplication` |
+| `.github/workflows/ci.yml` | which checks block a build and which only report | `tests/test_docs.py::test_ci_blocks_on_the_checks_it_must_and_only_reports_near_duplicates` |
 | `scripts/release.py` | the only path a version tag is written through | `tests/test_release_script.py::test_the_script_is_the_only_tag_path_and_it_says_so` |
 | `docs/command-reference.md` | every command a user can type | `tests/test_docs.py::test_every_command_in_the_cli_is_documented` |
 | `CHANGELOG.md` | what each release claims it did | `tests/test_docs.py::test_every_command_the_newest_changelog_section_names_is_in_the_parser` |

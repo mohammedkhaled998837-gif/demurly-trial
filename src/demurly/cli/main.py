@@ -42,6 +42,7 @@ class Runtime:
             )
         if self._database is None:
             from demurly.store.history import project
+            from demurly.store.history_gaps import history_gaps
             from demurly.store.money_days import check_window
 
             ctx = click.get_current_context(silent=True)
@@ -58,30 +59,8 @@ class Runtime:
                     err=True,
                 )
             conn = self._database.connection
-            unknown = conn.execute("""SELECT (SELECT count(*) FROM invoices WHERE status='void'
-                AND voided_on IS NULL)+(SELECT count(*) FROM payment_allocations
-                WHERE applied_on IS NULL)+(SELECT count(*) FROM cheque_history
-                WHERE settled_on IS NULL)+(SELECT count(*) FROM released_allocations
-                WHERE applied_on IS NULL)""").fetchone()[0]
-            if unknown:
-                click.echo(
-                    f"Missing audit dates for {unknown} money events. "
-                    "Undated events omitted from dated movements.",
-                    err=True,
-                )
-            if conn.execute("SELECT 1 FROM period_terms WHERE tiers_json IS NULL").fetchone():
-                click.echo(
-                    "Missing original tariff tiers after a legacy revision. "
-                    "Check the pre-revision backup before correcting those periods.",
-                    err=True,
-                )
-            if conn.execute("""SELECT 1 FROM invoices v WHERE v.status='void'
-                    AND NOT EXISTS (SELECT 1 FROM archived_lines WHERE invoice_id=v.id)
-                    """).fetchone():
-                click.echo(
-                    "Legacy void has no saved invoice lines. Only the header totals survive.",
-                    err=True,
-                )
+            for warning in history_gaps(conn):
+                click.echo(warning, err=True)
             if ctx and ctx.parent:
                 path = (ctx.parent.info_name, ctx.info_name)
                 if (

@@ -7,6 +7,7 @@ appear in more than one place are counted once each.
 
 from __future__ import annotations
 
+import argparse
 import io
 import sys
 import tokenize
@@ -36,15 +37,7 @@ def normalise(path: Path) -> list[str]:
     return lines
 
 
-def blocks(lines: list[str]) -> dict[tuple[str, ...], int]:
-    found: dict[tuple[str, ...], int] = {}
-    for start in range(len(lines) - MIN_BLOCK + 1):
-        window = tuple(lines[start : start + MIN_BLOCK])
-        found[window] = found.get(window, 0) + 1
-    return found
-
-
-def main(root: Path) -> int:
+def main(root: Path, ceiling: float | None = None) -> int:
     files = sorted((root / "src").rglob("*.py"))
     per_file = {path: normalise(path) for path in files}
     total = sum(len(lines) for lines in per_file.values())
@@ -66,8 +59,15 @@ def main(root: Path) -> int:
     print(f"duplicate blocks: {len(reported)}")
     print(f"duplicated lines: {duplicated_lines}")
     print(f"duplication ratio: {ratio:.2f}%")
+    if ceiling is not None and ratio > ceiling:
+        print(f"over the ceiling of {ceiling:.2f}%: join the copies, never raise it")
+        return 1
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1] if len(sys.argv) > 1 else ".")))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", nargs="?", default=".", type=Path)
+    parser.add_argument("--ceiling", type=float, help="fail when the ratio is above this percent")
+    options = parser.parse_args()
+    sys.exit(main(options.root, options.ceiling))

@@ -184,8 +184,6 @@ DOCUMENTED_COMMANDS = (
     ("report", "tariff-usage"),
     ("report", "revenue-concentration"),
     ("report", "cheque-lag"),
-    ("report", "tariff-usage"),
-    ("report", "revenue-concentration"),
     ("report", "free-day-cost"),
     ("report", "hold-reasons"),
     ("report", "dispute-recovery"),
@@ -193,10 +191,6 @@ DOCUMENTED_COMMANDS = (
     ("report", "customer-scorecard"),
     ("report", "cheque-bank-mix"),
     ("report", "write-off-reasons"),
-    ("report", "waiver-reasons"),
-    ("report", "stop-reasons"),
-    ("report", "waiver-reasons"),
-    ("report", "stop-reasons"),
     ("report", "waiver-reasons"),
     ("report", "stop-reasons"),
     ("report", "container-turn"),
@@ -241,10 +235,6 @@ DOCUMENTED_COMMANDS = (
     ("report", "vat"),
     ("report", "interest"),
     ("report", "write-offs"),
-    ("report", "revenue-concentration"),
-    ("report", "tariff-usage"),
-    ("report", "revenue-concentration"),
-    ("report", "tariff-usage"),
     ("report", "dispute-decision-lag"),
     ("report", "audit-activity"),
     ("report", "free-day-by-customer"),
@@ -391,17 +381,50 @@ def test_every_error_has_a_documented_exit_status() -> None:
         assert entry["summary"]
 
 
-def test_ci_blocks_on_the_checks_it_must_and_only_reports_duplication() -> None:
-    """A red build has to mean something, and duplication is measured, not gated."""
+def test_ci_blocks_on_the_checks_it_must_and_only_reports_near_duplicates() -> None:
+    """A red build has to mean something, and repeated code is part of that."""
     import pathlib
 
     workflow = pathlib.Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
-    for blocking in ("ruff check src tests", "mypy src", "pytest", "ruff check --select S src"):
+    for blocking in (
+        "ruff check src tests",
+        "mypy src",
+        "pytest",
+        "ruff check --select S src",
+        "python tools/duplication.py . --ceiling",
+    ):
+        assert blocking in workflow, blocking
         step = workflow.split(blocking)[0].rsplit("- name:", 1)[-1]
         assert "continue-on-error" not in step, f"{blocking} must fail the build"
-    duplication = workflow.split("Duplication report", 1)[1].split("- name:", 1)[0]
-    assert "continue-on-error: true" in duplication
-    assert "tools/duplication.py" in duplication
+    report = workflow.split("Near-duplicate report", 1)[1].split("- name:", 1)[0]
+    assert "continue-on-error: true" in report
+
+
+def test_every_action_is_pinned_to_a_commit() -> None:
+    """A tag can be moved to other code; a commit cannot."""
+    import pathlib
+    import re
+
+    for path in sorted(pathlib.Path(".github/workflows").glob("*.yml")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if "uses:" in line:
+                assert re.search(r"@[0-9a-f]{40}(\s|$)", line), f"{path.name}: {line.strip()}"
+
+
+def test_no_command_is_listed_twice_as_documented() -> None:
+    assert len(DOCUMENTED_COMMANDS) == len(set(DOCUMENTED_COMMANDS))
+
+
+def test_commands_hold_no_query() -> None:
+    """docs/architecture.md promises it, so the code is asked."""
+    import pathlib
+
+    offenders = [
+        path.name
+        for path in sorted(pathlib.Path("src/demurly/cli").rglob("*.py"))
+        if ".execute(" in path.read_text(encoding="utf-8")
+    ]
+    assert offenders == []
 
 
 def test_every_command_in_the_cli_is_documented() -> None:

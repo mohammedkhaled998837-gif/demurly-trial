@@ -83,7 +83,13 @@ def invoice_create(
         as_json=runtime.as_json,
         text=f"{payload['number']}\t{payload['customer']}\tissued {payload['issued_on']}\t"
         f"due {payload['due_on']}\tsubtotal {payload['subtotal']}\tdiscount {payload['discount']}\t"
-        f"total {payload['total']}\tlines {payload['lines']}",
+        f"total {payload['total']}\tlines {payload['lines']}"
+        + (
+            ""
+            if payload["asked_on"] == payload["issued_on"]
+            else f"\nIssued {payload['issued_on']} instead of {payload['asked_on']}: it replaces "
+            "an invoice voided after the day you typed."
+        ),
     )
 
 

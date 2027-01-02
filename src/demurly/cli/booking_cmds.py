@@ -6,6 +6,8 @@ These commands sit apart from the equipment registries they refer to.
 
 from __future__ import annotations
 
+from typing import Any
+
 import click
 
 from demurly.cli.main import Runtime
@@ -78,6 +80,19 @@ def booking_close(runtime: Runtime, code: str, closed_on: str, force: bool, acto
     emit(record, as_json=runtime.as_json, text=table([record], ["code", "closed_on", "status"]))
 
 
+def _keeps_old_charge(clock: dict[str, Any]) -> str:
+    """What the desk still has to do for a clock priced before its free time changed."""
+    if clock["invoice"]:
+        return (
+            f"Invoice {clock['invoice']} bills clock #{clock['period_id']} on the old free time. "
+            f"Run: invoice void --number {clock['invoice']} and bill again, or invoice credit."
+        )
+    return (
+        f"Clock #{clock['period_id']} was priced before this change and keeps its old charge. "
+        f"Run: clock reprice --id {clock['period_id']} --actor CLERK"
+    )
+
+
 @booking_group.command("free-days")
 @click.option("--code", required=True)
 @click.option("--kind", required=True, type=click.Choice(["demurrage", "detention"]))
@@ -105,7 +120,8 @@ def booking_free_days(
         record,
         as_json=runtime.as_json,
         text=f"{record['booking']}\t{record['charge_kind']}\t{record['days']:+d}\t"
-        f"total {record['adjustment_total']:+d}",
+        f"total {record['adjustment_total']:+d}"
+        + "".join(f"\n{_keeps_old_charge(clock)}" for clock in record["priced_before"]),
     )
 
 

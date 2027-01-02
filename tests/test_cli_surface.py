@@ -9,13 +9,6 @@ import pytest
 
 from demurly.cli.main import main
 
-
-def run(*args: str) -> tuple[int, str, str]:
-    """Run the CLI in-process and return the exit status and both streams."""
-    code = main(list(args))
-    return code, "", ""
-
-
 SEED_STEPS: list[tuple[str, ...]] = [
     ("init",),
     (
@@ -213,43 +206,87 @@ def seed(db: Path) -> None:
         assert main(["--db", str(db), *step]) == 0, step
 
 
-def test_read_commands_answer_after_a_seed(tmp_path: Path) -> None:
+def test_read_commands_answer_after_a_seed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Each answer carries the fact the seed put there, not only a zero status."""
     db = tmp_path / "cli.db"
     seed(db)
-    reads = [
-        ("location", "list"),
-        ("location", "holiday", "list", "--location", "EGALY"),
-        ("carrier", "list"),
-        ("customer", "list"),
-        ("type", "list"),
-        ("container", "list"),
-        ("container", "show", "--number", "CSQU3054383"),
-        ("booking", "list"),
-        ("booking", "show", "--code", "BKG-1"),
-        ("move", "list", "--booking", "BKG-1"),
-        ("tariff", "list"),
-        (
-            "clock",
-            "preview",
-            "--container",
-            "CSQU3054383",
-            "--booking",
-            "BKG-1",
-            "--kind",
-            "demurrage",
-        ),
-        ("clock", "open"),
-        ("report", "ageing"),
-        ("report", "unbilled"),
-        ("report", "revenue"),
-        ("report", "disputes"),
-        ("report", "operations"),
-        ("report", "utilisation"),
-        ("audit", "list"),
-        ("doctor",),
+    _say(db, capsys, "clock", "compute", *CLOCK, "--actor", "desk")
+    reads: list[tuple[tuple[str, ...], str]] = [
+        (("location", "list"), "EGALY-DEPOT"),
+        (("location", "holiday", "list", "--location", "EGALY"), "Coptic Christmas"),
+        (("carrier", "list"), "Maersk Line"),
+        (("customer", "list"), "Acme Trading"),
+        (("type", "list"), "40ft high cube"),
+        (("container", "list"), "CSQU3054383"),
+        (("container", "show", "--number", "CSQU3054383"), "2026-01-20\tempty_return"),
+        (("booking", "list"), "BKG-1"),
+        (("booking", "show", "--code", "BKG-1"), "demurrage\t2026-01-05"),
+        (("move", "list", "--booking", "BKG-1"), "empty_return"),
+        (("tariff", "list"), "detention"),
+        (("clock", "preview", *CLOCK), "30.00"),
+        (("report", "unbilled"), "30.00"),
+        (("audit", "list"), "move.empty_return"),
     ]
-    for command in reads:
+    for command, fact in reads:
+        capsys.readouterr()
         assert main(["--db", str(db), *command]) == 0, command
+        assert fact in capsys.readouterr().out, command
+    quiet = ("ageing", "revenue", "disputes", "operations", "utilisation")
+    for command in (("clock", "open"), *(("report", name) for name in quiet), ("doctor",)):
+        capsys.readouterr()
+        assert main(["--db", str(db), *command]) == 0, command
+        assert capsys.readouterr().out.strip(), command
+
+
+CLOCK = ("--container", "CSQU3054383", "--booking", "BKG-1", "--kind", "demurrage")
+ONE_DAY_MORE = (
+    *("booking", "free-days", "--code", "BKG-1", "--kind", "demurrage"),
+    *("--days", "1", "--reason", "carrier delay", "--actor", "desk"),
+)
+
+
+def _say(db: Path, capsys: pytest.CaptureFixture[str], *step: str) -> str:
+    capsys.readouterr()
+    assert main(["--db", str(db), *step]) == 0, step
+    return capsys.readouterr().out
+
+
+def test_free_days_name_the_clock_that_keeps_its_old_charge(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = tmp_path / "cli.db"
+    seed(db)
+    _say(db, capsys, "clock", "compute", *CLOCK, "--actor", "desk")
+    assert "clock reprice --id 1" in _say(db, capsys, *ONE_DAY_MORE)
+    assert "15.00" in _say(db, capsys, "clock", "reprice", "--id", "1", "--actor", "desk")
+    bill = ("--customer", "ACME", "--issued", "2026-01-24", "--actor", "desk")
+    _say(db, capsys, "invoice", "create", *bill)
+    answer = _say(db, capsys, *ONE_DAY_MORE)
+    assert "Invoice INV-2026-00001 bills clock #1 on the old free time" in answer
+    assert "clock reprice" not in answer
+
+
+def test_free_days_before_pricing_ask_for_nothing_more(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = tmp_path / "cli.db"
+    seed(db)
+    assert _say(db, capsys, *ONE_DAY_MORE).strip() == "BKG-1\tdemurrage\t+1\ttotal +1"
+
+
+def test_a_replacement_says_which_day_it_took(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = tmp_path / "cli.db"
+    seed(db)
+    _say(db, capsys, "clock", "compute", *CLOCK, "--actor", "desk")
+    bill = ("--customer", "ACME", "--issued", "2026-01-24", "--actor", "desk")
+    assert "instead of" not in _say(db, capsys, "invoice", "create", *bill)
+    void = ("--number", "INV-2026-00001", "--reason", "wrong name", "--actor", "desk")
+    _say(db, capsys, "invoice", "void", *void)
+    assert "instead of 2026-01-24: it replaces" in _say(db, capsys, "invoice", "create", *bill)
 
 
 def test_billing_flow_through_every_mutation(tmp_path: Path) -> None:

@@ -51,10 +51,11 @@ There are two classes, and every gate is declared in exactly one of them.
   the pin, or by a documented skip beside the line naming the advisory and why it
   cannot be reached; the file is `SECURITY.md`.
 
-`continue-on-error` is allowed on one step only, the duplication report (the
-programme's script plus the pylint duplicate-code pass). It is a measurement and
-not a gate, because the ceiling it compares with belongs to the programme rather
-than to this repository. The guard test
+Exact copies of six lines or more are gated: `tools/duplication.py . --ceiling 2.25`
+fails the build above that percentage, and the ceiling only ever goes down.
+`continue-on-error` is allowed on one step only, the near-duplicate report from
+pylint. It counts modules of one shape, it is above the programme's own limit, and
+it is printed as it is, so nobody reads it as a passed gate. The guard test
 refuses any other non-blocking step.
 
 **Proving a fix fails before it.** An editable install can resolve the package
@@ -87,11 +88,9 @@ A version tag is only ever written by `make release VERSION=x.y.z`, which runs
 between `pyproject.toml`, `specs/version.py` and the top of the CHANGELOG, on a
 tag that already exists, and on any red gate - tests, lint, format, types and the
 security rules. `--dry-run` runs every check and writes nothing. Tags are never
-moved or recreated: a release that needs repair is repaired by the next version. Duplication is
-measured, not gated: `tools/duplication.py` and the pylint duplicate-code pass
-run with `continue-on-error`, print their figures into the log, and the number is
-written into the CHANGELOG of the release that changed it. The ceiling those
-scripts use is fixed on purpose - it is not moved to turn a build green.
+moved or recreated: a release that needs repair is repaired by the next version. The
+duplication figure is written into the CHANGELOG of the release that changed it.
+Its ceiling is never raised to turn a build green.
 
 ## Dependency updates
 

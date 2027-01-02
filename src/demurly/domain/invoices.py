@@ -24,7 +24,7 @@ from demurly.domain.money import format_cents
 from demurly.specs.enums import InvoiceStatus, PeriodStatus
 from demurly.specs.errors import DemurlyError, ErrorCode
 from demurly.store import audit, billing, invoice_balances, organisation, periods, receipts
-from demurly.store.db import Database
+from demurly.store.db import Database, utc_now
 
 
 @dataclass(frozen=True)
@@ -33,6 +33,7 @@ class InvoiceOutcome:
 
     invoice: dict[str, Any]
     lines: list[dict[str, Any]]
+    asked_on: str
 
     def as_dict(self) -> dict[str, Any]:
         """Flat machine-readable form."""
@@ -40,6 +41,7 @@ class InvoiceOutcome:
             "number": self.invoice["number"],
             "customer": self.invoice["customer_code"],
             "issued_on": self.invoice["issued_on"],
+            "asked_on": self.asked_on,
             "due_on": self.invoice["due_on"],
             "subtotal": format_cents(int(self.invoice["subtotal_cents"])),
             "discount": format_cents(int(self.invoice["discount_cents"])),
@@ -116,21 +118,8 @@ def create_invoice(
         priced, billable, subtotal, discount, vat, total = _price_everything(
             conn, customer, period_ids=period_ids, through=day if billing_run else None
         )
-        # Only the same billed clock identifies a replacement. Other work can
-        # genuinely share its date, amount or customer.
-        for line in billable:
-            prior = conn.execute(
-                """SELECT max(v.voided_on) FROM archived_lines l
-                JOIN invoices v ON v.id=l.invoice_id
-                JOIN charge_periods old ON old.id=l.period_id
-                JOIN charge_periods p ON p.id=? AND old.container_id=p.container_id
-                    AND old.booking_id=p.booking_id AND old.charge_kind=p.charge_kind""",
-                (line["period_id"],),
-            ).fetchone()[0]
-            if prior and day < prior:
-                from demurly.store.db import utc_now
-
-                day = utc_now()[:10]
+        asked = day
+        day = _replacement_day(conn, billable, day)
         barred = _barred_or_accepted(
             conn, customer, billable, day, accept=accept_time_barred, reason=time_bar_reason
         )
@@ -178,7 +167,29 @@ def create_invoice(
         return InvoiceOutcome(
             invoice=billing.get_invoice(conn, invoice_number),
             lines=billing.lines_for_invoice(conn, invoice_id),
+            asked_on=asked,
         )
+
+
+def _replacement_day(conn: Any, billable: list[dict[str, Any]], day: str) -> str:
+    """The day a bill may carry when it replaces a voided one.
+
+    Only the same billed clock identifies a replacement, because other work can
+    share its date, amount or customer. A replacement dated before the void would
+    bill the clock twice in between, so it takes today.
+    """
+    for line in billable:
+        voided = conn.execute(
+            """SELECT max(v.voided_on) FROM archived_lines l
+            JOIN invoices v ON v.id=l.invoice_id
+            JOIN charge_periods old ON old.id=l.period_id
+            JOIN charge_periods p ON p.id=? AND old.container_id=p.container_id
+                AND old.booking_id=p.booking_id AND old.charge_kind=p.charge_kind""",
+            (line["period_id"],),
+        ).fetchone()[0]
+        if voided and day < voided:
+            return utc_now()[:10]
+    return day
 
 
 def _barred_or_accepted(
